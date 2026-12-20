@@ -19,7 +19,8 @@ beforeEach(async () => {
 
 class ScriptedProvider implements LLMProvider {
   constructor(private readonly scripts: Block[][]) {}
-  async chat(_req: { system: string; messages: Msg[]; tools: unknown[]; maxTokens: number; timeoutMs: number }) {
+  async chat(req: { system: string; messages: Msg[]; tools: unknown[]; maxTokens: number; timeoutMs: number }) {
+    void req;
     const content = this.scripts.shift() ?? [{ type: "text", text: "No tool" }];
     return {
       content,

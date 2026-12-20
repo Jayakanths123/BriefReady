@@ -12,7 +12,21 @@ export async function runMigrations(db: Db): Promise<string[]> {
   `);
 
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const dir = path.resolve(here, "../../../supabase/migrations");
+  const candidates = [
+    path.resolve(process.cwd(), "supabase/migrations"),
+    path.resolve(here, "../../../supabase/migrations"),
+    path.resolve(here, "../../../../supabase/migrations"),
+  ];
+  let dir = candidates[0];
+  for (const candidate of candidates) {
+    try {
+      await fs.access(candidate);
+      dir = candidate;
+      break;
+    } catch {
+      // Try the next location.
+    }
+  }
   const files = (await fs.readdir(dir)).filter((name) => name.endsWith(".sql")).sort();
   const applied: string[] = [];
 

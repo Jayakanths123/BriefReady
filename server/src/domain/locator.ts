@@ -43,7 +43,6 @@ export function locateQuote(source: string, quote: string): LocateResult {
   const normalizedQuote = normalize(quote);
   const start = normalizedSource.indexOf(normalizedQuote);
   if (start < 0) return failed("normalized");
-  const end = start + normalizedQuote.length;
 
   for (let candidate = 0; candidate <= source.length - quote.length; candidate += 1) {
     const windowLength = Math.max(quote.length, normalizedQuote.length);

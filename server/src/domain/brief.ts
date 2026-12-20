@@ -1,4 +1,4 @@
-import type { Item } from "@briefready/shared";
+import type { Item } from "../../../shared/dist/schemas.js";
 
 type BriefInput = {
   title: string;

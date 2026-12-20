@@ -1,4 +1,4 @@
-import type { RiskScore } from "@briefready/shared";
+import type { RiskScore } from "../../../shared/dist/schemas.js";
 
 export type RiskDimensions = {
   s: 0 | 1 | 2;

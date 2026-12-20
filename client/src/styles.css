@@ -1,0 +1,63 @@
+:root {
+  --bg: #faf7ee;
+  --ink: #0b0b0b;
+  --accent: #ffd60a;
+  --muted: #5b574e;
+  font-family: "Inter Tight", "Space Grotesk", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, textarea { font: inherit; }
+button:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 3px solid #4b76ff;
+  outline-offset: 3px;
+}
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 2px solid var(--ink);
+  padding: 14px clamp(16px, 4vw, 48px);
+}
+.workspace { padding: clamp(16px, 4vw, 48px); }
+h1 { font-size: clamp(48px, 9vw, 128px); line-height: .86; letter-spacing: -.06em; margin: 20px 0; }
+label { display: grid; gap: 8px; margin: 12px 0; }
+input, textarea {
+  width: 100%;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: white;
+  color: var(--ink);
+  padding: 12px;
+}
+textarea { min-height: 120px; }
+button {
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+  padding: 10px 14px;
+  cursor: pointer;
+}
+.grid { display: grid; grid-template-columns: 38% 1fr; gap: 16px; }
+.source-panel, .ledger, section { border: 2px solid var(--ink); border-radius: 12px; }
+.source-panel, .ledger { padding: 16px; }
+.source-panel mark { background: var(--accent); color: var(--ink); }
+.item { border-bottom: 1px solid #ddd5c4; padding: 12px 0; }
+.item small { display: inline-block; border: 1px solid var(--ink); border-radius: 999px; padding: 2px 6px; margin: 4px; }
+.confirmed { border-left: 6px solid #16833e; }
+.unclear { border-left: 6px solid #a66a00; }
+.missing { border-left: 6px solid #4c5bd4; }
+.excluded { border-left: 6px solid #b42318; }
+.activity { margin: 12px 0; font-family: monospace; }
+.error { border: 2px solid #b42318; padding: 12px; }
+.warning { border: 2px solid #a66a00; padding: 12px; }
+pre { white-space: pre-wrap; padding: 16px; }
+@media (max-width: 780px) {
+  .grid { grid-template-columns: 1fr; }
+  h1 { letter-spacing: -.04em; }
+}

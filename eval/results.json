@@ -1,0 +1,14 @@
+{
+  "provider": "mock",
+  "labelledSampleCount": 1,
+  "unlabelledTemplateCount": 19,
+  "results": [
+    {
+      "id": "golden",
+      "holdout": false,
+      "quoteValid": true,
+      "statusAccuracy": 1
+    }
+  ],
+  "failures": []
+}

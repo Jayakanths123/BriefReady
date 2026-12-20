@@ -55,7 +55,7 @@ export async function approveRequest(
       id: string;
       title: string;
       current_version: number;
-    }>("select id,title,current_version from requests where id=$1 for update", [requestId]);
+    }>(lockSql, [requestId]);
     const request = locked.rows[0];
     if (!request) throw new Error("REQUEST_NOT_FOUND");
     if (input.baseVersion !== Number(request.current_version)) {

@@ -9,8 +9,27 @@ import { runInitialPipeline, runReplyPipeline } from "./agents/pipeline.js";
 import { getItems } from "./repos/items.js";
 import { getSources } from "./repos/sources.js";
 import { detectInjection } from "./domain/injection.js";
-import { ApproveRequestSchema } from "@briefready/shared";
+import { z } from "zod";
 import { approveRequest, ApproveError } from "./domain/approve.js";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import fs from "node:fs";
+
+const ApproveRequestSchema = z.object({
+  baseVersion: z.number().int().nonnegative(),
+  approveAll: z.boolean().default(false),
+  decisions: z.array(z.object({
+    targetType: z.enum(["item", "proposal"]),
+    ref: z.string().optional(),
+    id: z.union([z.string(), z.number()]).optional(),
+    action: z.enum(["approve", "edit", "reject", "acknowledge"]),
+    edits: z.object({
+      statement: z.string().min(1).max(200).optional(),
+      status: z.enum(["Confirmed", "Unclear", "Missing", "Excluded"]).optional(),
+      category: z.enum(["functional","design","schedule","commercial","technical","content","acceptance","integration","other"]).optional(),
+    }).optional(),
+  })).default([]),
+});
 
 export function createApp(db: Db) {
   const app = express();
@@ -400,7 +419,21 @@ export function createApp(db: Db) {
     return res.status(204).send();
   });
 
-  app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const clientDist = [
+    path.resolve(process.cwd(), "client/dist"),
+    path.resolve(here, "../../../client/dist"),
+  ].find((candidate) => fs.existsSync(candidate)) ?? path.resolve(process.cwd(), "client/dist");
+  app.use(express.static(clientDist));
+  app.get("*", (req, res, next) => {
+    if (req.method !== "GET" || req.path.startsWith("/api/")) return next();
+    res.sendFile(path.join(clientDist, "index.html"), (error) => {
+      if (error) next(error);
+    });
+  });
+
+  app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    void next;
     if (error instanceof SyntaxError) {
       return res.status(400).json({
         error: { code: "VALIDATION_ERROR", message: "Invalid JSON body" },

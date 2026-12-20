@@ -1,4 +1,4 @@
-import type { Item, Category } from "@briefready/shared";
+import type { Item } from "../../../shared/dist/schemas.js";
 import { analyzeLanguage } from "./language.js";
 import { locateQuote } from "./locator.js";
 import { parseDate } from "./dates.js";

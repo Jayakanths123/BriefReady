@@ -1,4 +1,4 @@
-import type { Status } from "@briefready/shared";
+import type { Status } from "../../../shared/dist/schemas.js";
 
 export type LanguageAnalysis = {
   negation: string[];
