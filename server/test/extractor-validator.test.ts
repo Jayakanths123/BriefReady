@@ -1,0 +1,76 @@
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import request from "supertest";
+import { PgliteDb } from "../src/db/connection.js";
+import { runMigrations } from "../src/db/migrate.js";
+import { createApp } from "../src/app.js";
+import { runExtractor } from "../src/agents/extractor.js";
+import { insertAgentRun } from "../src/repos/runs.js";
+import { MockProvider } from "../src/llm/mock.js";
+
+const sample = "Build a modern website quickly. Include product listings, but I do not want online payments. We may need an admin dashboard later. Launch by March.";
+let db: PgliteDb;
+
+beforeAll(async () => {
+  db = await PgliteDb.create();
+  await runMigrations(db);
+});
+
+beforeEach(async () => {
+  await db.query("delete from requests");
+});
+
+async function waitForRun(app: ReturnType<typeof createApp>, runId: string) {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const response = await request(app).get(`/api/runs/${runId}`).expect(200);
+    if (response.body.state !== "running") return response.body;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error("Run did not finish");
+}
+
+describe("Extractor and Validator pipeline", () => {
+  it("extractor writes R1-R6 directly", async () => {
+    await db.query("insert into requests(id,title) values($1,$2)", ["extract-direct", "Direct"]);
+    await insertAgentRun(db, { id: "extract-direct-run", requestId: "extract-direct", trigger: "initial" });
+    const provider = new MockProvider();
+    const result = await runExtractor({
+      db,
+      requestId: "extract-direct",
+      runId: "extract-direct-run",
+      provider,
+      sources: [{ label: "S1", text: sample }],
+    });
+    expect(result.state).toBe("finished");
+    const items = await db.query("select ref from items where request_id=$1", ["extract-direct"]);
+    expect(provider.detectedAgent).toBe("extractor");
+    expect(provider.sourceLength).toBe(sample.length);
+    expect(items.rows.map((row) => (row as { ref: string }).ref)).toEqual(["R1","R2","R3","R4","R5","R6"]);
+  });
+  it("creates S1 and produces R1-R6 as pending items", async () => {
+    const app = createApp(db);
+    const created = await request(app)
+      .post("/api/requests")
+      .send({ text: sample })
+      .expect(202);
+
+    const run = await waitForRun(app, created.body.runId);
+    expect(run.state).toBe("succeeded");
+
+    const snapshot = await request(app)
+      .get(`/api/requests/${created.body.requestId}`)
+      .expect(200);
+    expect(snapshot.body.sources[0].label).toBe("S1");
+    expect(snapshot.body.sources[0].text).toBe(sample);
+    expect(snapshot.body.items.map((item: { ref: string }) => item.ref)).toEqual([
+      "R1",
+      "R2",
+      "R3",
+      "R4",
+      "R5",
+      "R6",
+    ]);
+    expect(snapshot.body.items.every((item: { reviewState: string }) =>
+      item.reviewState === "pending",
+    )).toBe(true);
+  });
+});

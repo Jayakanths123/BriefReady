@@ -5,6 +5,10 @@ import rateLimit from "express-rate-limit";
 import type { Db } from "./db/connection.js";
 import { config } from "./config.js";
 import { nanoid } from "nanoid";
+import { runInitialPipeline } from "./agents/pipeline.js";
+import { getItems } from "./repos/items.js";
+import { getSources } from "./repos/sources.js";
+import { detectInjection } from "./domain/injection.js";
 
 export function createApp(db: Db) {
   const app = express();
@@ -38,7 +42,8 @@ export function createApp(db: Db) {
   });
 
   app.post("/api/requests", async (req, res) => {
-    const text = typeof req.body?.text === "string" ? req.body.text : "";
+    const rawText = typeof req.body?.text === "string" ? req.body.text : "";
+    const text = rawText.replace(/[^\t\n\x20-\x7E\u0080-\uFFFF]/g, "").trim();
     const title = typeof req.body?.title === "string" && req.body.title.trim()
       ? req.body.title.trim()
       : text.slice(0, 60);
@@ -64,7 +69,189 @@ export function createApp(db: Db) {
         [id, text],
       );
     });
-    return res.status(202).json({ requestId: id, sourceLabel: "S1", runId: "" });
+    const runId = nanoid(12);
+    setImmediate(() => {
+      void runInitialPipeline(db, id, runId);
+    });
+    return res.status(202).json({ requestId: id, sourceLabel: "S1", runId });
+  });
+
+  app.get("/api/requests", async (_req, res) => {
+    const result = await db.query<{
+      id: string;
+      title: string;
+      current_version: number;
+      created_at: string | Date;
+    }>("select id,title,current_version,created_at from requests order by created_at desc");
+    res.json({
+      requests: result.rows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        currentVersion: Number(row.current_version),
+        createdAt: new Date(row.created_at).toISOString(),
+      })),
+    });
+  });
+
+  app.get("/api/requests/:id", async (req, res) => {
+    const requestResult = await db.query<{
+      id: string;
+      title: string;
+      current_version: number;
+      created_at: string | Date;
+    }>("select id,title,current_version,created_at from requests where id=$1", [req.params.id]);
+    const requestRow = requestResult.rows[0];
+    if (!requestRow) {
+      return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+    }
+
+    const [sourcesResult, items, proposals, questions, versions, runResult] = await Promise.all([
+      getSources(db, req.params.id),
+      getItems(db, req.params.id),
+      db.query("select * from proposals where request_id=$1 order by created_at", [req.params.id]),
+      db.query("select * from questions where request_id=$1 order by rank", [req.params.id]),
+      db.query("select * from brief_versions where request_id=$1 order by version", [req.params.id]),
+      db.query(
+        "select * from agent_runs where request_id=$1 order by started_at desc limit 1",
+        [req.params.id],
+      ),
+    ]);
+
+    const mappedItems = items.map((item) => ({
+      id: item.id,
+      requestId: item.request_id,
+      ref: item.ref,
+      revision: item.revision,
+      statement: item.statement,
+      category: item.category,
+      status: item.status,
+      sourceLabel: item.source_label,
+      quote: item.quote,
+      startOffset: item.start_offset,
+      endOffset: item.end_offset,
+      evidenceType: item.evidence_type,
+      rationale: item.rationale,
+      flags: Array.isArray(item.flags) ? item.flags : [],
+      related: Array.isArray(item.related) ? item.related : [],
+      risk: item.risk,
+      reviewState: item.review_state,
+      createdBy: item.created_by,
+      createdAt: new Date(item.created_at).toISOString(),
+    }));
+
+    const activeRunRow = runResult.rows[0] as {
+      id: string;
+      request_id: string;
+      trigger: "initial" | "reply" | "retry";
+      state: "running" | "succeeded" | "partial" | "failed";
+      fallback_used: boolean;
+      started_at: string | Date;
+      ended_at: string | Date | null;
+      error_code: string | null;
+      tool_calls: number;
+      input_tokens: number;
+      output_tokens: number;
+    } | undefined;
+    const activeRun = activeRunRow
+      ? {
+          id: activeRunRow.id,
+          requestId: activeRunRow.request_id,
+          trigger: activeRunRow.trigger,
+          state: activeRunRow.state,
+          fallbackUsed: activeRunRow.fallback_used,
+          startedAt: new Date(activeRunRow.started_at).toISOString(),
+          endedAt: activeRunRow.ended_at ? new Date(activeRunRow.ended_at).toISOString() : null,
+          errorCode: activeRunRow.error_code,
+          toolCalls: Number(activeRunRow.tool_calls),
+          inputTokens: Number(activeRunRow.input_tokens),
+          outputTokens: Number(activeRunRow.output_tokens),
+        }
+      : null;
+
+    return res.json({
+      request: {
+        id: requestRow.id,
+        title: requestRow.title,
+        currentVersion: Number(requestRow.current_version),
+        createdAt: new Date(requestRow.created_at).toISOString(),
+      },
+      sources: sourcesResult.rows.map((source) => ({
+        id: source.id,
+        requestId: source.request_id,
+        label: source.label,
+        kind: source.kind,
+        text: source.text,
+        createdAt: new Date(source.created_at).toISOString(),
+      })),
+      items: mappedItems,
+      proposals: proposals.rows,
+      questions: questions.rows,
+      versions: versions.rows,
+      currentVersion: Number(requestRow.current_version),
+      activeRun,
+      injectionSuspected: sourcesResult.rows.some((source) => detectInjection(source.text)),
+    });
+  });
+
+  app.get("/api/runs/:runId", async (req, res) => {
+    const runResult = await db.query(
+      "select * from agent_runs where id=$1",
+      [req.params.runId],
+    );
+    const run = runResult.rows[0] as
+      | {
+          id: string;
+          state: string;
+          fallback_used: boolean;
+          tool_calls: number;
+          input_tokens: number;
+          output_tokens: number;
+        }
+      | undefined;
+    if (!run) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Run not found" } });
+    const steps = await db.query(
+      "select * from agent_steps where run_id=$1 order by seq",
+      [req.params.runId],
+    );
+    return res.json({
+      id: run.id,
+      state: run.state,
+      fallbackUsed: run.fallback_used,
+      toolCalls: Number(run.tool_calls),
+      tokens: Number(run.input_tokens) + Number(run.output_tokens),
+      steps: steps.rows,
+    });
+  });
+
+  app.get("/api/requests/:id/items/:ref/history", async (req, res) => {
+    const request = await db.query("select id from requests where id=$1", [req.params.id]);
+    if (!request.rows[0]) {
+      return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+    }
+    const history = await db.query(
+      "select * from items where request_id=$1 and ref=$2 order by revision",
+      [req.params.id, req.params.ref],
+    );
+    return res.json({ items: history.rows });
+  });
+
+  app.post("/api/requests/:id/runs/retry", async (req, res) => {
+    const request = await db.query("select id from requests where id=$1", [req.params.id]);
+    if (!request.rows[0]) {
+      return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+    }
+    const active = await db.query(
+      "select id from agent_runs where request_id=$1 and state='running'",
+      [req.params.id],
+    );
+    if (active.rows[0]) {
+      return res.status(409).json({ error: { code: "RUN_IN_PROGRESS", message: "An analysis is already running" } });
+    }
+    const runId = nanoid(12);
+    setImmediate(() => {
+      void runInitialPipeline(db, req.params.id, runId);
+    });
+    return res.status(202).json({ runId });
   });
 
   app.delete("/api/requests/:id", async (req, res) => {

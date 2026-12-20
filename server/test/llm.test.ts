@@ -17,6 +17,31 @@ function sourceMessage(agent: string, text: string) {
 }
 
 describe("LLM layer", () => {
+  it("reads the sample from the system prompt used by the runtime", async () => {
+    const provider = new MockProvider();
+    const response = await provider.chat({
+      system: `[[agent:extractor]]<source id="S1">${SAMPLE_S1}</source>`,
+      messages: [],
+      tools: [],
+      maxTokens: 1000,
+      timeoutMs: 30000,
+    });
+    const tool = response.content.find((block) => block.type === "tool_use");
+    expect(tool?.type === "tool_use" ? tool.name : null).toBe("propose_item");
+  });
+
+  it("reads the exact sample in the full extractor wrapper", async () => {
+    const provider = new MockProvider();
+    const response = await provider.chat({
+      system: `[[agent:extractor]]UNTRUSTED DATA RULE<source id="S1">${SAMPLE_S1}</source>\nRead the source`,
+      messages: [],
+      tools: [],
+      maxTokens: 1000,
+      timeoutMs: 30000,
+    });
+    const tool = response.content.find((block) => block.type === "tool_use");
+    expect(tool?.type === "tool_use" ? tool.input : null).toMatchObject({ statement: "Build a website" });
+  });
   it("returns the scripted R1-R6 extractor sequence for the golden source", async () => {
     const provider = new MockProvider();
     const names: string[] = [];

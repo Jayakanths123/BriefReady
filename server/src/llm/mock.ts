@@ -5,6 +5,8 @@ type MockState = { steps: Record<string, number> };
 
 export class MockProvider implements LLMProvider {
   private state: MockState = { steps: {} };
+  public detectedAgent = "";
+  public sourceLength = 0;
 
   async chat(req: {
     system: string;
@@ -15,10 +17,12 @@ export class MockProvider implements LLMProvider {
   }) {
     const agentMatch = req.system.match(/\[\[agent:([^\]]+)\]\]/);
     const agent = agentMatch?.[1] ?? "unknown";
+    this.detectedAgent = agent;
     const step = this.state.steps[agent] ?? 0;
     this.state.steps[agent] = step + 1;
 
-    const sourceText = extractSource(req.messages);
+    const sourceText = extractSource(req.messages) || extractSourceFromSystem(req.system);
+    this.sourceLength = sourceText.length;
     const toolUse = (
       name: string,
       input: unknown,
@@ -188,11 +192,16 @@ function extractSource(messages: Msg[]): string {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     for (const block of messages[index].content) {
       if (block.type !== "text") continue;
-      const match = block.text.match(/<source[^>]*>([\s\S]*?)<\/source>/);
+      const match = block.text.match(/<source\s+id="[^"]*">([\s\S]*?)<\/source>/);
       if (match) return match[1].replace(/<\\\/source/g, "</source");
     }
   }
   return "";
+}
+
+function extractSourceFromSystem(system: string): string {
+  const match = system.match(/<source\s+id="[^"]*">([\s\S]*?)<\/source>/);
+  return match ? match[1].replace(/<\\\/source/g, "</source") : "";
 }
 
 function response(content: Block[]) {
