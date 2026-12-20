@@ -16,6 +16,7 @@
     "eval": "tsx eval/run.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.39.0",
     "@briefready/shared": "*",
     "@electric-sql/pglite": "^0.3.14",
     "cors": "^2.8.5",
@@ -26,6 +27,8 @@
     "nanoid": "^5.1.5",
     "pg": "^8.16.3",
     "pino": "^9.7.0",
+    "openai": "^4.97.0",
+    "zod-to-json-schema": "^3.24.5",
     "zod": "^3.24.2"
   },
   "devDependencies": {
