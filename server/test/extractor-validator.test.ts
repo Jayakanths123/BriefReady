@@ -68,9 +68,23 @@ describe("Extractor and Validator pipeline", () => {
       "R4",
       "R5",
       "R6",
+      "R7",
+      "R8",
     ]);
     expect(snapshot.body.items.every((item: { reviewState: string }) =>
       item.reviewState === "pending",
     )).toBe(true);
+    const r6 = snapshot.body.items.find((item: { ref: string }) => item.ref === "R6");
+    expect(r6.risk).toMatchObject({ s: 2, t: 1, c: 2, d: 2, total: 7, band: "High" });
+    const questions = await request(app)
+      .get(`/api/requests/${created.body.requestId}/questions`)
+      .expect(200);
+    expect(questions.body.questions.map((question: { ref: string }) => question.ref)).toEqual([
+      "R6",
+      "R3",
+      "R8",
+      "R7",
+      "R2",
+    ]);
   });
 });

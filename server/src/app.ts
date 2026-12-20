@@ -225,6 +225,41 @@ export function createApp(db: Db) {
     });
   });
 
+  app.get("/api/requests/:id/questions", async (req, res) => {
+    const request = await db.query("select id from requests where id=$1", [req.params.id]);
+    if (!request.rows[0]) {
+      return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+    }
+    const result = await db.query<{
+      id: number;
+      request_id: string;
+      ref: string;
+      text: string;
+      rank: number;
+      total: number;
+      band: "Low" | "Medium" | "High";
+      run_id: string;
+      created_at: string | Date;
+    }>("select * from questions where request_id=$1 order by rank", [req.params.id]);
+    const questions = result.rows.map((question) => ({
+      id: question.id,
+      requestId: question.request_id,
+      ref: question.ref,
+      text: question.text,
+      rank: Number(question.rank),
+      total: Number(question.total),
+      band: question.band,
+      runId: question.run_id,
+      createdAt: new Date(question.created_at).toISOString(),
+    }));
+    return res.json({
+      questions,
+      copyAllText: questions.map((question) =>
+        `${question.rank}. ${question.text}`,
+      ).join("\n"),
+    });
+  });
+
   app.get("/api/requests/:id/items/:ref/history", async (req, res) => {
     const request = await db.query("select id from requests where id=$1", [req.params.id]);
     if (!request.rows[0]) {

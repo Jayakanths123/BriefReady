@@ -5,6 +5,9 @@ import { getSources } from "../repos/sources.js";
 import { runExtractor } from "./extractor.js";
 import { runValidator } from "./validator.js";
 import { detectInjection } from "../domain/injection.js";
+import { runGapFinder } from "./gapFinder.js";
+import { runRisk } from "./risk.js";
+import { runClarification } from "./clarification.js";
 
 export async function runInitialPipeline(db: Db, requestId: string, runId: string): Promise<void> {
   await insertAgentRun(db, { id: runId, requestId, trigger: "initial" });
@@ -33,6 +36,9 @@ export async function runInitialPipeline(db: Db, requestId: string, runId: strin
       provider,
       sources,
     });
+    await runGapFinder({ db, requestId, runId, provider, sources });
+    await runRisk({ db, requestId, runId, provider, sources });
+    await runClarification({ db, requestId, runId, provider, sources });
     const injectionSuspected = sources.some((source) => detectInjection(source.text));
     if (injectionSuspected) {
       await db.query(

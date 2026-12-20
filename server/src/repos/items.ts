@@ -71,6 +71,31 @@ export async function insertPendingItem(
   );
 }
 
+export async function insertMissingItem(
+  db: Db,
+  input: {
+    requestId: string;
+    ref: string;
+    statement: string;
+    category: Category;
+    rationale: string;
+  },
+) {
+  await db.query(
+    `insert into items(
+      request_id,ref,statement,category,status,source_label,quote,start_offset,end_offset,
+      evidence_type,rationale,flags,related,review_state,created_by
+    ) values($1,$2,$3,$4,'Missing',null,null,null,null,'absence',$5,'[]'::jsonb,'[]'::jsonb,'pending','agent:gap_finder')`,
+    [
+      input.requestId,
+      input.ref,
+      input.statement,
+      input.category,
+      input.rationale,
+    ],
+  );
+}
+
 export async function getItems(db: Db, requestId: string): Promise<DbItem[]> {
   const result = await db.query<DbItem>(
     `select * from items

@@ -1,5 +1,5 @@
 import type { Db } from "../db/connection.js";
-import type { Item } from "../../shared/dist/schemas.js";
+import type { Item } from "../../../shared/dist/schemas.js";
 import { generateBrief } from "./brief.js";
 import { PgliteDb } from "../db/connection.js";
 
@@ -65,6 +65,7 @@ export async function approveRequest(
     let approvedCount = 0;
     const itemsResult = await q.query<{
       id: number;
+      request_id: string;
       ref: string;
       revision: number;
       statement: string;
