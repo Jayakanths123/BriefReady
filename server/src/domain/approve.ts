@@ -114,6 +114,126 @@ export async function approveRequest(
     }
 
     for (const decision of input.decisions) {
+      if (decision.targetType === "proposal") {
+        if (decision.id === undefined) continue;
+        const proposalResult = await q.query<{
+          id: number;
+          kind: "change_item" | "add_item" | "conflict" | "repeat";
+          ref: string | null;
+          payload: unknown;
+          source_label: string;
+          quote: string;
+          start_offset: number;
+          end_offset: number;
+          rationale: string;
+          base_version: number;
+          state: string;
+        }>("select * from proposals where id=$1 and request_id=$2", [decision.id, requestId]);
+        const proposal = proposalResult.rows[0];
+        if (!proposal) continue;
+        if (Number(proposal.base_version) !== input.baseVersion) {
+          throw new ApproveError("STALE_BASE_VERSION", "The proposal changed since it was loaded");
+        }
+        if (proposal.kind === "change_item" && decision.action === "approve") {
+          if (!proposal.ref) continue;
+          const current = await q.query<{
+            revision: number;
+            category: Item["category"];
+            statement: string;
+          }>(
+            "select revision,category,statement from items where request_id=$1 and ref=$2 order by revision desc limit 1",
+            [requestId, proposal.ref],
+          );
+          const before = current.rows[0];
+          if (!before) continue;
+          const payload = proposal.payload as {
+            after?: {
+              statement?: string;
+              category?: Item["category"];
+              status?: Item["status"];
+              quote?: string;
+              source_label?: string;
+              start_offset?: number;
+              end_offset?: number;
+            };
+          };
+          const after = payload.after ?? {};
+          await q.query(
+            `insert into items(
+              request_id,ref,revision,statement,category,status,source_label,quote,start_offset,end_offset,
+              evidence_type,rationale,flags,related,review_state,created_by
+            ) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'quote',$11,'[]'::jsonb,'[]'::jsonb,'approved','user')`,
+            [
+              requestId,
+              proposal.ref,
+              Number(before.revision) + 1,
+              after.statement ?? before.statement,
+              after.category ?? before.category,
+              after.status ?? "Confirmed",
+              proposal.source_label,
+              after.quote ?? proposal.quote,
+              after.start_offset ?? proposal.start_offset,
+              after.end_offset ?? proposal.end_offset,
+              proposal.rationale,
+            ],
+          );
+          await q.query(
+            "update proposals set state='approved',decided_at=now() where id=$1",
+            [proposal.id],
+          );
+          approvedCount += 1;
+        } else if (proposal.kind === "add_item" && decision.action === "approve") {
+          const payload = proposal.payload as {
+            after?: {
+              statement?: string;
+              category?: Item["category"];
+              status?: Item["status"];
+              quote?: string;
+            };
+          };
+          const after = payload.after ?? {};
+          const next = await q.query<{ ref: string }>(
+            "select ref from items where request_id=$1 order by cast(substring(ref from 2) as integer) desc limit 1",
+            [requestId],
+          );
+          const ref = `R${next.rows[0] ? Number(next.rows[0].ref.slice(1)) + 1 : 1}`;
+          await q.query(
+            `insert into items(
+              request_id,ref,statement,category,status,source_label,quote,start_offset,end_offset,
+              evidence_type,rationale,flags,related,review_state,created_by
+            ) values($1,$2,$3,$4,$5,$6,$7,$8,$9,'quote',$10,'[]'::jsonb,'[]'::jsonb,'approved','user')`,
+            [
+              requestId,
+              ref,
+              after.statement ?? "New requirement",
+              after.category ?? "other",
+              after.status ?? "Confirmed",
+              proposal.source_label,
+              after.quote ?? proposal.quote,
+              proposal.start_offset,
+              proposal.end_offset,
+              proposal.rationale,
+            ],
+          );
+          await q.query(
+            "update proposals set state='approved',decided_at=now() where id=$1",
+            [proposal.id],
+          );
+          approvedCount += 1;
+        } else if ((proposal.kind === "conflict" || proposal.kind === "repeat") &&
+          decision.action === "acknowledge") {
+          await q.query(
+            "update proposals set state='approved',decided_at=now() where id=$1",
+            [proposal.id],
+          );
+        } else if (decision.action === "reject") {
+          await q.query(
+            "update proposals set state='rejected',decided_at=now() where id=$1",
+            [proposal.id],
+          );
+        }
+        continue;
+      }
       if (decision.targetType !== "item" || !decision.ref) continue;
       const item = current.get(decision.ref);
       if (!item) continue;

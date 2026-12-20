@@ -5,7 +5,7 @@ import rateLimit from "express-rate-limit";
 import type { Db } from "./db/connection.js";
 import { config } from "./config.js";
 import { nanoid } from "nanoid";
-import { runInitialPipeline } from "./agents/pipeline.js";
+import { runInitialPipeline, runReplyPipeline } from "./agents/pipeline.js";
 import { getItems } from "./repos/items.js";
 import { getSources } from "./repos/sources.js";
 import { detectInjection } from "./domain/injection.js";
@@ -289,6 +289,50 @@ export function createApp(db: Db) {
       void runInitialPipeline(db, req.params.id, runId);
     });
     return res.status(202).json({ runId });
+  });
+
+  app.post("/api/requests/:id/replies", async (req, res) => {
+    const requestResult = await db.query<{ id: string; current_version: number }>(
+      "select id,current_version from requests where id=$1",
+      [req.params.id],
+    );
+    const requestRow = requestResult.rows[0];
+    if (!requestRow) {
+      return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+    }
+    if (Number(requestRow.current_version) < 1) {
+      return res.status(409).json({ error: { code: "NO_APPROVED_VERSION", message: "No approved version exists" } });
+    }
+    const active = await db.query(
+      "select id from agent_runs where request_id=$1 and state='running'",
+      [req.params.id],
+    );
+    if (active.rows[0]) {
+      return res.status(409).json({ error: { code: "RUN_IN_PROGRESS", message: "An analysis is already running" } });
+    }
+    const parsedText = typeof req.body?.text === "string" ? req.body.text : "";
+    const text = parsedText.replace(/[^\t\n\x20-\x7E\u0080-\uFFFF]/g, "").trim();
+    if (!text) {
+      return res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "text must contain at least 1 character" } });
+    }
+    if (text.length > config.MAX_INPUT_CHARS) {
+      return res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "text exceeds the input limit" } });
+    }
+    const sources = await db.query<{ label: string }>(
+      "select label from sources where request_id=$1 order by created_at",
+      [req.params.id],
+    );
+    const nextNumber = sources.rows.length + 1;
+    const sourceLabel = `S${nextNumber}`;
+    await db.query(
+      "insert into sources(request_id,label,kind,text) values($1,$2,'reply',$3)",
+      [req.params.id, sourceLabel, text],
+    );
+    const runId = nanoid(12);
+    setImmediate(() => {
+      void runReplyPipeline(db, req.params.id, runId);
+    });
+    return res.status(202).json({ sourceLabel, runId });
   });
 
   app.post("/api/requests/:id/approve", async (req, res) => {

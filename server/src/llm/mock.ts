@@ -200,7 +200,8 @@ function extractSource(messages: Msg[]): string {
 }
 
 function extractSourceFromSystem(system: string): string {
-  const match = system.match(/<source\s+id="[^"]*">([\s\S]*?)<\/source>/);
+  const matches = Array.from(system.matchAll(/<source\s+id="[^"]*">([\s\S]*?)<\/source>/g));
+  const match = matches.at(-1);
   return match ? match[1].replace(/<\\\/source/g, "</source") : "";
 }
 
