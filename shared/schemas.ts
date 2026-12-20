@@ -184,3 +184,21 @@ export type AgentRun = z.infer<typeof AgentRunSchema>;
 export type AgentStep = z.infer<typeof AgentStepSchema>;
 export type Source = z.infer<typeof SourceSchema>;
 export type RequestSnapshot = z.infer<typeof RequestSnapshotSchema>;
+
+export const ApprovalDecisionSchema = z.object({
+  targetType: z.enum(["item", "proposal"]),
+  ref: z.string().optional(),
+  id: z.union([z.string(), z.number()]).optional(),
+  action: z.enum(["approve", "edit", "reject", "acknowledge"]),
+  edits: z.object({
+    statement: z.string().min(1).max(200).optional(),
+    status: StatusSchema.optional(),
+    category: CategorySchema.optional(),
+  }).optional(),
+});
+
+export const ApproveRequestSchema = z.object({
+  baseVersion: z.number().int().nonnegative(),
+  approveAll: z.boolean().default(false),
+  decisions: z.array(ApprovalDecisionSchema).default([]),
+});

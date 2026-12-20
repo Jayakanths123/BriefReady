@@ -9,6 +9,8 @@ import { runInitialPipeline } from "./agents/pipeline.js";
 import { getItems } from "./repos/items.js";
 import { getSources } from "./repos/sources.js";
 import { detectInjection } from "./domain/injection.js";
+import { ApproveRequestSchema } from "@briefready/shared";
+import { approveRequest, ApproveError } from "./domain/approve.js";
 
 export function createApp(db: Db) {
   const app = express();
@@ -252,6 +254,66 @@ export function createApp(db: Db) {
       void runInitialPipeline(db, req.params.id, runId);
     });
     return res.status(202).json({ runId });
+  });
+
+  app.post("/api/requests/:id/approve", async (req, res) => {
+    const request = await db.query("select id from requests where id=$1", [req.params.id]);
+    if (!request.rows[0]) {
+      return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+    }
+    const parsed = ApproveRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: parsed.error.issues[0]?.message ?? "Invalid approval" },
+      });
+    }
+    try {
+      const result = await approveRequest(db, req.params.id, parsed.data);
+      return res.json({ version: result.version, brief: result.brief });
+    } catch (error) {
+      if (error instanceof ApproveError) {
+        if (error.code === "STALE_BASE_VERSION") {
+          return res.status(409).json({ error: { code: "STALE_BASE_VERSION", message: error.message } });
+        }
+        if (error.code === "ITEM_BLOCKED") {
+          return res.status(422).json({ error: { code: "ITEM_BLOCKED", message: error.message } });
+        }
+        return res.status(422).json({ error: { code: "RULE_VIOLATION", message: error.message } });
+      }
+      if (error instanceof Error && error.message === "REQUEST_NOT_FOUND") {
+        return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+      }
+      return res.status(500).json({ error: { code: "INTERNAL", message: "Approval failed" } });
+    }
+  });
+
+  app.get("/api/requests/:id/brief", async (req, res) => {
+    const request = await db.query("select id from requests where id=$1", [req.params.id]);
+    if (!request.rows[0]) {
+      return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+    }
+    const requested = req.query.version ? Number(req.query.version) : null;
+    const result = requested === null
+      ? await db.query(
+          "select * from brief_versions where request_id=$1 order by version desc limit 1",
+          [req.params.id],
+        )
+      : await db.query(
+          "select * from brief_versions where request_id=$1 and version=$2",
+          [req.params.id, requested],
+        );
+    const brief = result.rows[0] as
+      | { version: number; markdown: string; snapshot: unknown; created_at: string | Date }
+      | undefined;
+    if (!brief) {
+      return res.status(409).json({ error: { code: "NO_APPROVED_VERSION", message: "No approved brief exists" } });
+    }
+    return res.json({
+      version: Number(brief.version),
+      markdown: brief.markdown,
+      snapshot: brief.snapshot,
+      createdAt: new Date(brief.created_at).toISOString(),
+    });
   });
 
   app.delete("/api/requests/:id", async (req, res) => {
