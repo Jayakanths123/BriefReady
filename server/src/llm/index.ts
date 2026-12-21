@@ -6,26 +6,56 @@ import { AnthropicProvider } from "./anthropic.js";
 import { OpenAIProvider } from "./openai.js";
 import { GeminiProvider } from "./gemini.js";
 import { MockProvider } from "./mock.js";
+import { RulesProvider } from "./rules.js";
 import type { LLMProvider } from "./provider.js";
 
-export function createProvider(): LLMProvider {
-  if (config.LLM_PROVIDER === "anthropic") {
+function defaultModel(provider: string): string {
+  if (config.LLM_MODEL) return config.LLM_MODEL;
+  if (provider === "anthropic") return "claude-sonnet-5-5";
+  if (provider === "openai") return "gpt-4.1-mini";
+  return "gemini-3.1-flash-lite";
+}
+
+function buildProvider(name: "anthropic" | "openai" | "gemini"): LLMProvider | null {
+  if (name === "anthropic") {
+    if (!config.ANTHROPIC_API_KEY) return null;
     return new AnthropicProvider(
       new Anthropic({ apiKey: config.ANTHROPIC_API_KEY }),
-      config.LLM_MODEL || "claude-sonnet-5-5",
+      defaultModel("anthropic"),
     );
   }
-  if (config.LLM_PROVIDER === "openai") {
+  if (name === "openai") {
+    if (!config.OPENAI_API_KEY) return null;
     return new OpenAIProvider(
       new OpenAI({ apiKey: config.OPENAI_API_KEY }),
-      config.LLM_MODEL || "gpt-4.1-mini",
+      defaultModel("openai"),
     );
   }
-  if (config.LLM_PROVIDER === "gemini") {
-    return new GeminiProvider(
-      new GoogleGenAI({ apiKey: config.GEMINI_API_KEY, apiVersion: "v1beta" }),
-      config.LLM_MODEL || "gemini-helium",
-    );
+  if (!config.GEMINI_API_KEY) return null;
+  return new GeminiProvider(
+    new GoogleGenAI({ apiKey: config.GEMINI_API_KEY, apiVersion: "v1beta" }),
+    defaultModel("gemini"),
+  );
+}
+
+export function createProvider(): LLMProvider {
+  return createProviders()[0] ?? new RulesProvider();
+}
+
+export function createProviders(): LLMProvider[] {
+  if (config.LLM_PROVIDER === "mock") return [new MockProvider(), new RulesProvider()];
+  if (config.LLM_PROVIDER === "rules") return [new RulesProvider()];
+
+  const configured = config.LLM_PROVIDER as "anthropic" | "openai" | "gemini";
+  const order: Array<"anthropic" | "openai" | "gemini"> = [
+    configured,
+    ...(["anthropic", "openai", "gemini"] as const).filter((name) => name !== configured),
+  ];
+  const providers: LLMProvider[] = [];
+  for (const name of order) {
+    const provider = buildProvider(name);
+    if (provider) providers.push(provider);
   }
-  return new MockProvider();
+  providers.push(new RulesProvider());
+  return providers;
 }

@@ -14,7 +14,9 @@
     "db:migrate": "tsx src/db/migrate-cli.ts",
     "db:reset": "tsx src/db/reset.ts",
     "seed": "tsx src/seed.ts",
-    "eval": "tsx eval/run.ts"
+    "eval": "tsx eval/run.ts",
+    "llm:probe": "tsx scripts/llm-probe.ts",
+    "llm:list-models": "tsx scripts/list-models.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",

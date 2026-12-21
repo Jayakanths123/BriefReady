@@ -14,8 +14,11 @@ const configSchema = z.object({
   DATABASE_URL: z.string().optional().default(""),
   PGLITE_DIR: z.string().default("./data/pglite"),
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
-  LLM_PROVIDER: z.enum(["anthropic", "openai", "gemini", "mock"]).default("mock"),
+  LLM_PROVIDER: z.enum(["anthropic", "openai", "gemini", "mock", "rules"]).default("mock"),
   LLM_MODEL: z.string().optional().default(""),
+  LLM_TOOL_MODE: z.enum(["native", "json_action"]).default("native"),
+  LLM_MAX_CONCURRENCY: z.coerce.number().int().positive().default(1),
+  LLM_DAILY_CALL_CAP: z.coerce.number().int().positive().default(500),
   ANTHROPIC_API_KEY: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
   GEMINI_API_KEY: z.string().optional().default(""),
@@ -32,13 +35,4 @@ export const config = configSchema.parse(process.env);
 
 if (config.DB_DRIVER === "supabase" && !config.DATABASE_URL) {
   throw new Error("DB_DRIVER=supabase requires DATABASE_URL");
-}
-if (config.LLM_PROVIDER === "anthropic" && !config.ANTHROPIC_API_KEY) {
-  throw new Error("LLM_PROVIDER=anthropic requires ANTHROPIC_API_KEY");
-}
-if (config.LLM_PROVIDER === "openai" && !config.OPENAI_API_KEY) {
-  throw new Error("LLM_PROVIDER=openai requires OPENAI_API_KEY");
-}
-if (config.LLM_PROVIDER === "gemini" && !config.GEMINI_API_KEY) {
-  throw new Error("LLM_PROVIDER=gemini requires GEMINI_API_KEY");
 }

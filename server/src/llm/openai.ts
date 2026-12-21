@@ -1,12 +1,19 @@
 import OpenAI from "openai";
 import type { Block, LLMProvider, ToolDef } from "./provider.js";
 import { withRetry } from "./retry.js";
+import { classifyProviderError } from "./errors.js";
+import { config } from "../config.js";
 
 export class OpenAIProvider implements LLMProvider {
+  readonly providerId = "openai";
+  readonly modelId: string;
+
   constructor(
     private readonly client: OpenAI,
-    private readonly model: string,
-  ) {}
+    model: string,
+  ) {
+    this.modelId = model;
+  }
 
   async chat(req: {
     system: string;
@@ -30,7 +37,7 @@ export class OpenAIProvider implements LLMProvider {
           })) as OpenAI.Chat.Completions.ChatCompletionMessageParam[],
         ];
         const result = await this.client.chat.completions.create({
-          model: this.model,
+          model: this.modelId,
           messages,
           tools: req.tools.map((tool) => ({
             type: "function",
@@ -65,9 +72,11 @@ export class OpenAIProvider implements LLMProvider {
             output: result.usage?.completion_tokens ?? 0,
           },
         };
+      } catch (error) {
+        throw classifyProviderError(error, "openai", this.modelId);
       } finally {
         clearTimeout(timeout);
       }
-    }, 1);
+    }, config.MODEL_RETRIES);
   }
 }

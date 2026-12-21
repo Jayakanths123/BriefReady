@@ -273,6 +273,10 @@ export function createApp(db: Db) {
       tool_calls: number;
       input_tokens: number;
       output_tokens: number;
+      engine: string | null;
+      provider: string | null;
+      model: string | null;
+      root_cause: unknown;
     } | undefined;
     const activeRun = activeRunRow
       ? {
@@ -287,6 +291,10 @@ export function createApp(db: Db) {
           toolCalls: Number(activeRunRow.tool_calls),
           inputTokens: Number(activeRunRow.input_tokens),
           outputTokens: Number(activeRunRow.output_tokens),
+          engine: activeRunRow.engine ?? "ai",
+          provider: activeRunRow.provider,
+          model: activeRunRow.model,
+          rootCause: activeRunRow.root_cause ?? null,
         }
       : null;
 
@@ -361,6 +369,10 @@ export function createApp(db: Db) {
       tool_calls: number;
       input_tokens: number;
       output_tokens: number;
+      engine: string | null;
+      provider: string | null;
+      model: string | null;
+      root_cause: unknown;
     }>(
       "select * from agent_runs where id=$1",
       [req.params.runId],
@@ -401,6 +413,10 @@ export function createApp(db: Db) {
       inputTokens,
       outputTokens,
       tokens: inputTokens + outputTokens,
+      engine: run.engine ?? "ai",
+      provider: run.provider,
+      model: run.model,
+      rootCause: run.root_cause ?? null,
       steps: steps.rows.map((step) => ({
         id: step.id,
         runId: step.run_id,

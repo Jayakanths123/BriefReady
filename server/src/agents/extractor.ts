@@ -5,6 +5,7 @@ import type { RegisteredTool } from "./runtime.js";
 import { runAgent } from "./runtime.js";
 import { locateQuote } from "../domain/locator.js";
 import { analyzeLanguage } from "../domain/language.js";
+import { parseDate } from "../domain/dates.js";
 import { getNextRef, insertPendingItem } from "../repos/items.js";
 import { sharedPreamble } from "./prompts/preamble.js";
 
@@ -68,6 +69,16 @@ export async function runExtractor(options: {
         } else if (language.condition.length > 0) {
           flags.push("condition_conflict", "status_forced_by_rule");
           status = "Unclear";
+        }
+        if (input.category === "schedule") {
+          const parsed = parseDate(location.exact);
+          if (parsed.kind === "month" || parsed.kind === "relative") {
+            flags.push("vague_date");
+            if (status === "Confirmed") {
+              flags.push("status_forced_by_rule");
+              status = "Unclear";
+            }
+          }
         }
 
         const ref = await getNextRef(ctx.db, ctx.requestId);

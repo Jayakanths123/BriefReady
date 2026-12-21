@@ -1,6 +1,8 @@
 import type { GoogleGenAI, Interactions } from "@google/genai";
 import type { Block, LLMProvider, Msg, ToolDef } from "./provider.js";
 import { withRetry } from "./retry.js";
+import { classifyProviderError, ProviderError } from "./errors.js";
+import { config } from "../config.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -26,7 +28,8 @@ function toSteps(messages: Msg[]): Interactions.Step[] {
           id: block.id,
           name: block.name,
           arguments: block.input,
-        });
+          ...(block.thought_signature ? { signature: block.thought_signature } : {}),
+        } as Interactions.FunctionCallStep);
       } else if (block.type === "tool_result") {
         steps.push({
           type: "function_result",
@@ -42,11 +45,46 @@ function toSteps(messages: Msg[]): Interactions.Step[] {
   return steps;
 }
 
+const dailyCalls = { day: "", count: 0 };
+let activeCalls = 0;
+const callQueue: Array<() => void> = [];
+
+async function acquireSlot(model: string): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10);
+  if (dailyCalls.day !== today) {
+    dailyCalls.day = today;
+    dailyCalls.count = 0;
+  }
+  if (dailyCalls.count >= config.LLM_DAILY_CALL_CAP) {
+    throw new ProviderError({
+      code: "RATE_LIMITED",
+      provider: "gemini",
+      model,
+      hint: "The daily LLM call cap (LLM_DAILY_CALL_CAP) was reached. Try again tomorrow or switch provider.",
+    });
+  }
+  if (activeCalls >= config.LLM_MAX_CONCURRENCY) {
+    await new Promise<void>((resolve) => callQueue.push(resolve));
+  }
+  activeCalls += 1;
+  dailyCalls.count += 1;
+}
+
+function releaseSlot(): void {
+  activeCalls -= 1;
+  callQueue.shift()?.();
+}
+
 export class GeminiProvider implements LLMProvider {
+  readonly providerId = "gemini";
+  readonly modelId: string;
+
   constructor(
     private readonly client: GoogleGenAI,
-    private readonly model: string,
-  ) {}
+    model: string,
+  ) {
+    this.modelId = model;
+  }
 
   async chat(req: {
     system: string;
@@ -56,11 +94,12 @@ export class GeminiProvider implements LLMProvider {
     timeoutMs: number;
   }) {
     return withRetry(async () => {
+      await acquireSlot(this.modelId);
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), req.timeoutMs);
       try {
         const result = await this.client.interactions.create({
-          model: this.model,
+          model: this.modelId,
           input: toSteps(req.messages),
           system_instruction: req.system,
           generation_config: { max_output_tokens: req.maxTokens },
@@ -76,21 +115,32 @@ export class GeminiProvider implements LLMProvider {
         });
 
         if (result.status === "failed") {
-          throw new Error("Gemini interaction failed");
+          const detail = result.errors?.find((entry) => typeof entry.message === "string")?.message
+            ?? "Gemini interaction failed";
+          throw classifyProviderError(new Error(detail), "gemini", this.modelId);
         }
 
         const content: Block[] = [];
+        let pendingSignature: string | undefined;
         for (const step of result.steps) {
+          if (step.type === "thought") {
+            pendingSignature = step.signature ?? pendingSignature;
+            continue;
+          }
           if (step.type === "function_call") {
             content.push({
               type: "tool_use",
               id: step.id,
               name: step.name,
               input: step.arguments,
+              ...(pendingSignature ? { thought_signature: pendingSignature } : {}),
             });
+            pendingSignature = undefined;
           } else if (step.type === "model_output") {
             for (const part of step.content ?? []) {
-              if (part.type === "text") content.push({ type: "text", text: part.text });
+              if (part.type === "text" && !(part as { thought?: boolean }).thought) {
+                content.push({ type: "text", text: part.text });
+              }
             }
           }
         }
@@ -111,9 +161,12 @@ export class GeminiProvider implements LLMProvider {
             output: result.usage?.total_output_tokens ?? 0,
           },
         };
+      } catch (error) {
+        throw classifyProviderError(error, "gemini", this.modelId);
       } finally {
+        releaseSlot();
         clearTimeout(timeout);
       }
-    }, 1);
+    }, config.MODEL_RETRIES);
   }
 }

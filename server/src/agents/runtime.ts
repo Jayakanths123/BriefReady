@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Db } from "../db/connection.js";
 import type { Block, LLMProvider, Msg, ToolDef } from "../llm/provider.js";
+import { classifyProviderError, ProviderError, type RootCause } from "../llm/errors.js";
 
 export type ToolCtx = {
   db: Db;
@@ -33,19 +34,26 @@ export type AgentRuntimeOptions = {
 
 export type AgentRuntimeResult =
   | { state: "finished"; summary?: string }
-  | { state: "step_limit"; summary?: string }
-  | { state: "error"; summary?: string };
+  | { state: "step_limit"; summary?: string; rootCause?: RootCause }
+  | { state: "error"; summary?: string; rootCause?: RootCause };
 
 export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRuntimeResult> {
   const messages: Msg[] = [];
   let nudged = false;
   let consecutiveInvalid = 0;
+  let turns = 0;
+  let attempts = 0;
+  const maxAttempts = options.maxSteps * 3;
 
-  for (let step = 0; step < options.maxSteps; step += 1) {
+  while (turns < options.maxSteps) {
     if (options.ctx.counters.toolCalls >= options.runMaxToolCalls) {
       return { state: "step_limit" };
     }
     if (options.ctx.counters.inputTokens + options.ctx.counters.outputTokens >= options.runMaxTokens) {
+      return { state: "step_limit" };
+    }
+    attempts += 1;
+    if (attempts > maxAttempts) {
       return { state: "step_limit" };
     }
 
@@ -59,16 +67,25 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
         maxTokens: 2000,
         timeoutMs: 30000,
       });
-    } catch {
-      await logStep(options, step + 1, "model_call", null, "error", "MODEL_ERROR", started, 0, 0);
-      return { state: "error" };
+    } catch (error) {
+      const providerError = error instanceof ProviderError
+        ? error
+        : classifyProviderError(
+            error,
+            options.provider.providerId ?? "unknown",
+            options.provider.modelId ?? "unknown",
+          );
+      await logStep(options, attempts, "model_call", null, "error", providerError.rootCause.code, started, 0, 0);
+      return { state: "error", rootCause: providerError.rootCause };
     }
+    turns += 1;
+    const step = turns;
 
     options.ctx.counters.inputTokens += response.usage.input;
     options.ctx.counters.outputTokens += response.usage.output;
     await logStep(
       options,
-      step + 1,
+      step,
       "model_call",
       null,
       "ok",
@@ -90,7 +107,15 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
         });
         continue;
       }
-      return { state: "error" };
+      return {
+        state: "error",
+        rootCause: {
+          code: "TOOL_MALFORMED",
+          provider: options.provider.providerId ?? "unknown",
+          model: options.provider.modelId ?? "unknown",
+          hint: "The model did not call a tool. Retry the analysis.",
+        },
+      };
     }
 
     messages.push({ role: "assistant", content: response.content });
@@ -109,7 +134,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
             is_error: true,
           }],
         });
-        if (consecutiveInvalid >= 2) return { state: "error" };
+        if (consecutiveInvalid >= 2) return malformedResult(options);
         continue;
       }
 
@@ -128,7 +153,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
         });
         await logStep(
           options,
-          step + 1,
+          step,
           "tool_call",
           toolUse.name,
           "rejected",
@@ -138,7 +163,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
           0,
           toolUse.input,
         );
-        if (consecutiveInvalid >= 2) return { state: "error" };
+        if (consecutiveInvalid >= 2) return malformedResult(options);
         continue;
       }
 
@@ -157,7 +182,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
           finishedSummary = summary;
           await logStep(
             options,
-            step + 1,
+            step,
             "tool_call",
             toolUse.name,
             "ok",
@@ -180,7 +205,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
         });
         await logStep(
           options,
-          step + 1,
+          step,
           "tool_call",
           toolUse.name,
           "ok",
@@ -202,7 +227,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
         });
         await logStep(
           options,
-          step + 1,
+          step,
           "tool_call",
           toolUse.name,
           "error",
@@ -220,6 +245,18 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
 }
 
 type ToolBlock = Extract<Block, { type: "tool_use" }>;
+
+function malformedResult(options: AgentRuntimeOptions): AgentRuntimeResult {
+  return {
+    state: "error",
+    rootCause: {
+      code: "TOOL_MALFORMED",
+      provider: options.provider.providerId ?? "unknown",
+      model: options.provider.modelId ?? "unknown",
+      hint: "The model returned malformed tool calls. Retry the analysis.",
+    },
+  };
+}
 
 async function logStep(
   options: AgentRuntimeOptions,

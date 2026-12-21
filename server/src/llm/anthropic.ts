@@ -1,12 +1,19 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { Block, LLMProvider, ToolDef } from "./provider.js";
 import { withRetry } from "./retry.js";
+import { classifyProviderError } from "./errors.js";
+import { config } from "../config.js";
 
 export class AnthropicProvider implements LLMProvider {
+  readonly providerId = "anthropic";
+  readonly modelId: string;
+
   constructor(
     private readonly client: Anthropic,
-    private readonly model: string,
-  ) {}
+    model: string,
+  ) {
+    this.modelId = model;
+  }
 
   async chat(req: {
     system: string;
@@ -20,7 +27,7 @@ export class AnthropicProvider implements LLMProvider {
       const timeout = setTimeout(() => controller.abort(), req.timeoutMs);
       try {
         const result = await this.client.messages.create({
-          model: this.model,
+          model: this.modelId,
           system: req.system,
           messages: req.messages as Anthropic.MessageParam[],
           tools: req.tools as Anthropic.Tool[],
@@ -44,9 +51,11 @@ export class AnthropicProvider implements LLMProvider {
               : "end_turn" as const,
           usage: { input: result.usage.input_tokens, output: result.usage.output_tokens },
         };
+      } catch (error) {
+        throw classifyProviderError(error, "anthropic", this.modelId);
       } finally {
         clearTimeout(timeout);
       }
-    }, 1);
+    }, config.MODEL_RETRIES);
   }
 }

@@ -23,11 +23,29 @@ export async function finishAgentRun(
   toolCalls: number,
   inputTokens: number,
   outputTokens: number,
+  meta?: {
+    engine?: "ai" | "rules";
+    provider?: string;
+    model?: string;
+    rootCause?: unknown;
+  },
 ) {
   await db.query(
     `update agent_runs
-     set state=$2,ended_at=now(),error_code=$3,tool_calls=$4,input_tokens=$5,output_tokens=$6
+     set state=$2,ended_at=now(),error_code=$3,tool_calls=$4,input_tokens=$5,output_tokens=$6,
+         engine=$7,provider=$8,model=$9,root_cause=$10::jsonb
      where id=$1`,
-    [runId, state, errorCode, toolCalls, inputTokens, outputTokens],
+    [
+      runId,
+      state,
+      errorCode,
+      toolCalls,
+      inputTokens,
+      outputTokens,
+      meta?.engine ?? "ai",
+      meta?.provider ?? null,
+      meta?.model ?? null,
+      meta?.rootCause ? JSON.stringify(meta.rootCause) : null,
+    ],
   );
 }

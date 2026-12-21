@@ -108,6 +108,14 @@ export const BriefVersionSchema = z.object({
   createdAt: z.string(),
 });
 
+export const RootCauseSchema = z.object({
+  code: z.string(),
+  httpStatus: z.number().int().optional(),
+  provider: z.string(),
+  model: z.string(),
+  hint: z.string(),
+});
+
 export const AgentRunSchema = z.object({
   id: z.string(),
   requestId: z.string(),
@@ -120,6 +128,10 @@ export const AgentRunSchema = z.object({
   toolCalls: z.number().int().nonnegative(),
   inputTokens: z.number().int().nonnegative(),
   outputTokens: z.number().int().nonnegative(),
+  engine: z.enum(["ai", "rules"]).optional(),
+  provider: z.string().nullable().optional(),
+  model: z.string().nullable().optional(),
+  rootCause: RootCauseSchema.nullable().optional(),
 });
 
 export const AgentStepSchema = z.object({

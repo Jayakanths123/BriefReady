@@ -8,6 +8,8 @@ type PendingConflict = { ref: string; sourceLabel: string; quote: string };
 type OpenItemRef = { ref: string };
 
 export class MockProvider implements LLMProvider {
+  readonly providerId = "mock";
+  readonly modelId = "mock";
   private state: MockState = { steps: {} };
   private pendingConflict: PendingConflict | null = null;
   private openItemRefs: Record<string, OpenItemRef[]> = {};
