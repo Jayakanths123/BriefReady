@@ -1,16 +1,21 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { PgliteDb } from "../src/db/connection.js";
+import type { Db } from "../src/db/connection.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { runAgent, type RegisteredTool } from "../src/agents/runtime.js";
 import type { LLMProvider, Msg, Block } from "../src/llm/provider.js";
 import { insertAgentRun } from "../src/repos/runs.js";
+import { createTestDb } from "./db.js";
 
-let db: PgliteDb;
+let db: Db;
 
 beforeAll(async () => {
-  db = await PgliteDb.create();
+  db = await createTestDb();
   await runMigrations(db);
+});
+
+afterAll(async () => {
+  await db.close();
 });
 
 beforeEach(async () => {

@@ -1,104 +1,72 @@
 # BriefReady
 
-BriefReady turns informal client requests into evidence-backed requirements, open questions, and human-approved brief versions.
+BriefReady turns client requests into evidence-backed requirements, client questions, and human-approved brief versions. It keeps the original request as source evidence; analysis does not approve items automatically.
 
-## What has been completed
-
-### Backend and database
-
-- npm monorepo with strict TypeScript workspaces for `shared`, `server`, and `client`
-- PGlite local database with Supabase PostgreSQL support
-- Plain-SQL migrations with `app_migrations` tracking
-- RLS-enabled core tables, immutable source/brief constraints, and item freeze protection
-- Health, request, run, reply, approval, question, history, and brief API routes
-- Transactional approval flow with stale-base-version protection and item/proposal revisions
-
-### Domain and evidence rules
-
-- Exact UTF-16 quote locator with normalized matching and occurrence detection
-- Status, date, language, risk, brief, and prompt-injection domain functions
-- Evidence offsets and Missing-item rationale invariants
-- Fixed brief template built only from approved items
-
-### Agents and LLMs
-
-- Reusable agent runtime with Zod tool validation and run-step logging
-- Extractor, Validator, Gap Finder, Risk, Clarification, and Reply specialists
-- Mock provider and deterministic golden fixture support
-- Anthropic and OpenAI provider adapters with timeout and one-retry handling
-- Prompt-injection source delimiters and a no-approve tool boundary
-
-### Frontend
-
-- Vite React workspace
-- Paste/load sample flow
-- Run polling and activity state
-- Evidence-ledger and status display
-- Approve-all and reply-review controls
-- Brief display and copy control
-
-### Verification
-
-- Lint passed
-- Strict typecheck passed
-- Shared, server, and client builds passed
-- 32 Vitest tests passed
-- Mock evaluation passed the golden sample quote-validity and status check
-- Docker image `briefready:final` built
-- Docker `/api/health` returned:
-
-```json
-{"ok":true,"provider":"mock","model":"mock","version":"0.1.0"}
-```
-
-## Current known gaps
-
-- Live Anthropic/OpenAI behavior is not verified without real credentials.
-- Evaluation labels are templates except for the golden sample.
-- The frontend is functional but does not yet include every final motion/3D screen from the broader master prompt.
+The workspace reads saved requests and analysis results from the BriefReady API. Evaluation inspects live API data and does not create synthetic requests or expected-result fixtures.
 
 ## Run locally
+
+Requirements: Node.js and npm.
 
 ```powershell
 npm install
 npm run dev
 ```
 
-The default server is `http://localhost:4000`; the Vite client is `http://localhost:3000`.
+Open the client at `http://localhost:3000`. The API listens at `http://localhost:4000`; migrations run automatically when the server starts. With the default settings, the server uses a local PGlite database and the mock LLM provider.
 
-With no environment variables, BriefReady uses PGlite and `LLM_PROVIDER=mock`.
-
-## Docker
+To run the production container:
 
 ```powershell
 docker compose up --build
 ```
 
-## Supabase
+To run the test suite against a real PostgreSQL database:
 
-Set `DB_DRIVER=supabase` and `DATABASE_URL`. The server is the only database client. Supabase RLS is enabled by the migration.
+```powershell
+docker compose -f docker-compose.test.yml up -d
+$env:TEST_DATABASE_URL = "postgresql://briefready:briefready@localhost:54329/briefready_test"
+npm run test:postgres
+docker compose -f docker-compose.test.yml down
+```
+
+## Environment variables
+
+Copy `.env.example` to `.env` to override defaults. Common settings:
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | API port (default `4000`) |
+| `NODE_ENV` | Runtime mode |
+| `DB_DRIVER` | `pglite` or `supabase` |
+| `PGLITE_DIR` | Persistent local database directory |
+| `DATABASE_URL` | PostgreSQL/Supabase connection string when using that driver |
+| `CORS_ORIGIN` | Allowed client origin |
+| `LLM_PROVIDER` | `mock`, `anthropic`, `openai`, or `gemini` |
+| `LLM_MODEL` | Optional model override |
+| `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` | Server-side provider credentials; never put credentials in the client or commit them |
+| `MAX_INPUT_CHARS` | Maximum request/reply length (default `6000`) |
+
+See `.env.example` for timeout, retry, and agent limits.
 
 ## Scripts
 
-```powershell
-npm run dev
-npm run build
-npm run typecheck
-npm run lint
-npm run test
-npm run migrate
-npm run db:migrate
-npm run db:reset
-npm run seed
-npm run dev:mock
-npm run eval
-```
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | Start client and API in development |
+| `npm run build` | Build all workspaces |
+| `npm run typecheck` | Type-check all workspaces |
+| `npm run lint` | Lint server and client |
+| `npm test` | Run server Vitest tests using PGlite |
+| `npm run test:postgres` | Run server Vitest tests against `TEST_DATABASE_URL` |
+| `npm run migrate` | Apply pending database migrations |
+| `npm run eval` | Inspect live backend data without creating requests |
+| `npm run db:reset` | Reset the local development database |
 
-See `.env.example` for configuration.
+## Documentation
 
-## API
-
-See [docs/API.md](docs/API.md).
+- [API](docs/API.md)
+- [Changelog](docs/CHANGELOG.md)
 
 ## Live link
 

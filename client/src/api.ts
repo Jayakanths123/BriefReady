@@ -1,37 +1,43 @@
-export type ApiRequestSnapshot = {
-  request: { id: string; title: string; currentVersion: number; createdAt: string };
-  sources: Array<{ id: number; label: string; kind: "request" | "reply"; text: string; createdAt: string }>;
-  items: Array<{
-    id: number;
-    ref: string;
-    statement: string;
-    status: "Confirmed" | "Unclear" | "Missing" | "Excluded";
-    sourceLabel: string | null;
-    quote: string | null;
-    startOffset: number | null;
-    endOffset: number | null;
-    evidenceType: "quote" | "absence";
-    rationale: string;
-    flags: string[];
-    risk: null | {
-      s: number;
-      t: number;
-      c: number;
-      d: number;
-      total: number;
-      band: "Low" | "Medium" | "High";
-    };
-    reviewState: "pending" | "edited" | "approved" | "rejected";
-  }>;
-  proposals: Array<{ id: number; kind: string; ref: string | null; state: string; payload: unknown }>;
-  questions: Array<{ id: number; ref: string; text: string; rank: number; total: number; band: string }>;
-  versions: Array<{ version: number; markdown: string; createdAt: string }>;
-  currentVersion: number;
-  activeRun: null | { id: string; state: string; toolCalls: number; inputTokens: number; outputTokens: number };
-  injectionSuspected: boolean;
-};
+import {
+  ApproveResponseSchema,
+  BriefResponseSchema,
+  CreateRequestResponseSchema,
+  ItemHistoryResponseSchema,
+  QuestionSchema,
+  ReplyResponseSchema,
+  RequestListSchema,
+  RequestSnapshotSchema,
+  RunResponseSchema,
+  type AgentStep,
+  type ApproveRequest,
+  type BriefResponse,
+  type Item,
+  type RequestSnapshot,
+  type RunResponse,
+} from "@briefready/shared";
 
-async function api<T>(path: string, options?: RequestInit): Promise<T> {
+export type ApiRequestSnapshot = RequestSnapshot;
+export type ApiRun = RunResponse & { steps: AgentStep[] };
+export type ApiBrief = BriefResponse;
+
+type RuntimeSchema<T> = { parse(value: unknown): T };
+
+export class ApiClientError extends Error {
+  constructor(
+    message: string,
+    public readonly code: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "ApiClientError";
+  }
+}
+
+async function request<T>(
+  path: string,
+  schema: RuntimeSchema<T>,
+  options?: RequestInit,
+): Promise<T> {
   const response = await fetch(path, {
     ...options,
     headers: {
@@ -40,51 +46,104 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
       ...options?.headers,
     },
   });
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error?.message ?? "Request failed");
-  return body as T;
+  if (response.status === 204) return undefined as T;
+
+  const responseText = await response.text();
+  let body: unknown;
+  try {
+    body = responseText ? JSON.parse(responseText) as unknown : {};
+  } catch {
+    body = {};
+  }
+  if (!response.ok) {
+    const error = typeof body === "object" && body !== null && "error" in body
+      ? (body as { error?: { code?: string; message?: string } }).error
+      : undefined;
+    throw new ApiClientError(
+      error?.message ?? "Request failed",
+      error?.code ?? "INTERNAL",
+      response.status,
+    );
+  }
+  return schema.parse(body);
 }
+
+const QuestionsResponseSchema = {
+  parse(value: unknown) {
+    const body = value as { questions: unknown; copyAllText: unknown };
+    return {
+      questions: QuestionSchema.array().parse(body.questions),
+      copyAllText: String(body.copyAllText),
+    };
+  },
+};
+
+const RetryResponseSchema = {
+  parse(value: unknown) {
+    const body = value as { runId?: unknown };
+    if (typeof body.runId !== "string") throw new Error("Invalid retry response");
+    return { runId: body.runId };
+  },
+};
 
 export const briefReadyApi = {
   createRequest: (text: string, title?: string) =>
-    api<{ requestId: string; sourceLabel: string; runId: string }>("/api/requests", {
+    request("/api/requests", CreateRequestResponseSchema, {
       method: "POST",
       body: JSON.stringify({ text, title }),
     }),
-  getRequest: (id: string) => api<ApiRequestSnapshot>(`/api/requests/${id}`),
+  listRequests: () => request("/api/requests", RequestListSchema),
+  getRequest: (id: string) =>
+    request(`/api/requests/${encodeURIComponent(id)}`, RequestSnapshotSchema),
   getRun: (runId: string) =>
-    api<{ id: string; state: string; fallbackUsed: boolean; toolCalls: number; tokens: number; steps: unknown[] }>(
-      `/api/runs/${runId}`,
-    ),
-  approveAll: (requestId: string, baseVersion: number) =>
-    api<{ version: number; brief: string }>(`/api/requests/${requestId}/approve`, {
+    request(`/api/runs/${encodeURIComponent(runId)}`, RunResponseSchema),
+  approve: (requestId: string, body: ApproveRequest) =>
+    request(`/api/requests/${encodeURIComponent(requestId)}/approve`, ApproveResponseSchema, {
       method: "POST",
-      body: JSON.stringify({ baseVersion, approveAll: true, decisions: [] }),
+      body: JSON.stringify(body),
     }),
-  approveProposals: (requestId: string, baseVersion: number, proposals: Array<{ id: number }>) =>
-    api<{ version: number; brief: string }>(`/api/requests/${requestId}/approve`, {
-      method: "POST",
-      body: JSON.stringify({
-        baseVersion,
-        approveAll: false,
-        decisions: proposals.map((proposal) => ({
-          targetType: "proposal",
-          id: proposal.id,
-          action: "approve",
-        })),
-      }),
+  approveAll: (requestId: string, baseVersion: number) =>
+    briefReadyApi.approve(requestId, { baseVersion, approveAll: true, decisions: [] }),
+  approveProposals: (requestId: string, baseVersion: number, ids: Array<string | number>) =>
+    briefReadyApi.approve(requestId, {
+      baseVersion,
+      approveAll: false,
+      decisions: ids.map((id) => ({ targetType: "proposal", id, action: "approve" })),
     }),
   reply: (requestId: string, text: string) =>
-    api<{ sourceLabel: string; runId: string }>(`/api/requests/${requestId}/replies`, {
+    request(`/api/requests/${encodeURIComponent(requestId)}/replies`, ReplyResponseSchema, {
       method: "POST",
       body: JSON.stringify({ text }),
     }),
   getQuestions: (requestId: string) =>
-    api<{ questions: Array<{ ref: string; text: string; rank: number; total: number; band: string }>; copyAllText: string }>(
-      `/api/requests/${requestId}/questions`,
-    ),
+    request(`/api/requests/${encodeURIComponent(requestId)}/questions`, QuestionsResponseSchema),
   getBrief: (requestId: string, version?: number) =>
-    api<{ version: number; markdown: string; snapshot: unknown; createdAt: string }>(
-      `/api/requests/${requestId}/brief${version ? `?version=${version}` : ""}`,
+    request(
+      `/api/requests/${encodeURIComponent(requestId)}/brief${version ? `?version=${version}` : ""}`,
+      BriefResponseSchema,
     ),
+  getItemHistory: async (requestId: string, ref: string): Promise<Item[]> =>
+    (await request(
+      `/api/requests/${encodeURIComponent(requestId)}/items/${encodeURIComponent(ref)}/history`,
+      ItemHistoryResponseSchema,
+    )).items,
+  retryRun: (requestId: string) =>
+    request(`/api/requests/${encodeURIComponent(requestId)}/runs/retry`, RetryResponseSchema, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  deleteRequest: async (requestId: string): Promise<void> => {
+    const response = await fetch(`/api/requests/${encodeURIComponent(requestId)}`, {
+      method: "DELETE",
+      headers: { "X-Requested-With": "briefready" },
+    });
+    if (!response.ok) {
+      const body = await response.json() as { error?: { code?: string; message?: string } };
+      throw new ApiClientError(
+        body.error?.message ?? "Request failed",
+        body.error?.code ?? "INTERNAL",
+        response.status,
+      );
+    }
+  },
 };

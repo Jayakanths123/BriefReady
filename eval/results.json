@@ -1,14 +1,17 @@
 {
-  "provider": "mock",
-  "labelledSampleCount": 1,
-  "unlabelledTemplateCount": 19,
-  "results": [
-    {
-      "id": "golden",
-      "holdout": false,
-      "quoteValid": true,
-      "statusAccuracy": 1
-    }
-  ],
-  "failures": []
+  "source": "live backend API",
+  "apiBaseUrl": "http://localhost:4000",
+  "provider": "gemini",
+  "model": "gemini-helium",
+  "generatedAt": "2026-12-21T06:25:22.606Z",
+  "requestCount": 0,
+  "itemCount": 0,
+  "quoteValidityRate": null,
+  "missingInvariantRate": null,
+  "averageStepsPerRun": null,
+  "averageToolCallsPerRun": null,
+  "averageTokensPerRun": null,
+  "fallbackRate": null,
+  "failures": [],
+  "requests": []
 }

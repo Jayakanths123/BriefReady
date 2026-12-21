@@ -1,16 +1,21 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
-import { PgliteDb } from "../src/db/connection.js";
+import type { Db } from "../src/db/connection.js";
 import { runMigrations } from "../src/db/migrate.js";
 import { createApp } from "../src/app.js";
 import { ItemSchema } from "../../shared/dist/schemas.js";
+import { createTestDb } from "./db.js";
 
 const sample = "Build a modern website quickly. Include product listings, but I do not want online payments. We may need an admin dashboard later. Launch by March.";
-let db: PgliteDb;
+let db: Db;
 
 beforeAll(async () => {
-  db = await PgliteDb.create();
+  db = await createTestDb();
   await runMigrations(db);
+});
+
+afterAll(async () => {
+  await db.close();
 });
 
 beforeEach(async () => {
@@ -18,12 +23,12 @@ beforeEach(async () => {
 });
 
 describe("Foundation", () => {
-  it("applies migrations on a fresh PGlite database", async () => {
+  it("applies migrations on a fresh database", async () => {
     const migration = await db.query<{ name: string }>("select name from app_migrations");
     expect(migration.rows.map((row) => row.name)).toContain("0001_init.sql");
 
     const table = await db.query<{ tablename: string }>(
-      "select tablename from pg_tables where schemaname='public'",
+      "select tablename from pg_tables where schemaname=current_schema()",
     );
     expect(table.rows.map((row) => row.tablename)).toEqual(
       expect.arrayContaining([
@@ -111,6 +116,7 @@ describe("Foundation", () => {
       .expect(202);
     const id = created.body.requestId;
     await request(app).delete(`/api/requests/${id}`).expect(204);
+    await request(app).delete(`/api/requests/${id}`).expect(404);
     const sources = await db.query("select * from sources where request_id=$1", [id]);
     expect(sources.rows).toHaveLength(0);
   });
@@ -122,6 +128,20 @@ describe("Foundation", () => {
       .send({ text: "A".repeat(6001) })
       .expect(400);
     expect(response.body.error.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("applies a stricter 10-per-minute limit to request creation", async () => {
+    const app = createApp(db);
+    const statuses: number[] = [];
+    let lastErrorCode = "";
+    for (let attempt = 0; attempt < 11; attempt += 1) {
+      const response = await request(app).post("/api/requests").send({ text: "" });
+      statuses.push(response.status);
+      lastErrorCode = response.body.error?.code ?? "";
+    }
+    expect(statuses.slice(0, 10).every((status) => status === 400)).toBe(true);
+    expect(statuses[10]).toBe(429);
+    expect(lastErrorCode).toBe("RATE_LIMITED");
   });
 
   it("enables RLS on every core table", async () => {

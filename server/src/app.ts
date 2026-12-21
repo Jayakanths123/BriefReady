@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import helmet from "helmet";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
+import pino from "pino";
 import type { Db } from "./db/connection.js";
 import { config } from "./config.js";
 import { nanoid } from "nanoid";
@@ -9,32 +10,31 @@ import { runInitialPipeline, runReplyPipeline } from "./agents/pipeline.js";
 import { getItems } from "./repos/items.js";
 import { getSources } from "./repos/sources.js";
 import { detectInjection } from "./domain/injection.js";
+import {
+  ApproveRequestSchema,
+  CreateRequestSchema,
+  ReplyRequestSchema,
+} from "../../shared/dist/schemas.js";
 import { z } from "zod";
 import { approveRequest, ApproveError } from "./domain/approve.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 
-const ApproveRequestSchema = z.object({
-  baseVersion: z.number().int().nonnegative(),
-  approveAll: z.boolean().default(false),
-  decisions: z.array(z.object({
-    targetType: z.enum(["item", "proposal"]),
-    ref: z.string().optional(),
-    id: z.union([z.string(), z.number()]).optional(),
-    action: z.enum(["approve", "edit", "reject", "acknowledge"]),
-    edits: z.object({
-      statement: z.string().min(1).max(200).optional(),
-      status: z.enum(["Confirmed", "Unclear", "Missing", "Excluded"]).optional(),
-      category: z.enum(["functional","design","schedule","commercial","technical","content","acceptance","integration","other"]).optional(),
-    }).optional(),
-  })).default([]),
+const RequestIdSchema = z.string().regex(/^[A-Za-z0-9_-]{10,64}$/);
+const RunIdSchema = z.string().regex(/^[A-Za-z0-9_-]{12,64}$/);
+const ItemRefSchema = z.string().regex(/^R[1-9]\d{0,5}$/);
+const logger = pino({
+  redact: {
+    paths: ["req.headers.authorization", "req.headers.cookie"],
+    censor: "[REDACTED]",
+  },
 });
 
 export function createApp(db: Db) {
   const app = express();
   app.disable("x-powered-by");
-  app.set("trust proxy", 1);
+  app.set("trust proxy", config.NODE_ENV === "production" ? 1 : false);
   app.use(helmet());
   app.use(cors({
     origin: config.CORS_ORIGIN,
@@ -46,7 +46,66 @@ export function createApp(db: Db) {
     limit: 60,
     standardHeaders: "draft-7",
     legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({
+      error: { code: "RATE_LIMITED", message: "Too many requests; try again shortly" },
+    }),
   }));
+  app.use((req, res, next) => {
+    const startedAt = Date.now();
+    res.on("finish", () => {
+      logger.info({
+        route: req.route?.path ?? req.path,
+        method: req.method,
+        requestId: res.locals.requestId,
+        runId: res.locals.runId,
+        status: res.statusCode,
+        durationMs: Date.now() - startedAt,
+      }, "HTTP request");
+    });
+    next();
+  });
+  app.param("id", (req, res, next, value: string) => {
+    const parsed = RequestIdSchema.safeParse(value);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "Invalid request id" },
+      });
+    }
+    req.params.id = parsed.data;
+    res.locals.requestId = parsed.data;
+    return next();
+  });
+  app.param("runId", (req, res, next, value: string) => {
+    const parsed = RunIdSchema.safeParse(value);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "Invalid run id" },
+      });
+    }
+    req.params.runId = parsed.data;
+    res.locals.runId = parsed.data;
+    return next();
+  });
+  app.param("ref", (req, res, next, value: string) => {
+    const parsed = ItemRefSchema.safeParse(value);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "Invalid item reference" },
+      });
+    }
+    req.params.ref = parsed.data;
+    return next();
+  });
+
+  const writeRateLimit = rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    handler: (_req, res) => res.status(429).json({
+      error: { code: "RATE_LIMITED", message: "Too many requests; try again shortly" },
+    }),
+  });
 
   app.get("/api/health", async (_req, res) => {
     await db.query("select 1");
@@ -62,12 +121,14 @@ export function createApp(db: Db) {
     });
   });
 
-  app.post("/api/requests", async (req, res) => {
-    const rawText = typeof req.body?.text === "string" ? req.body.text : "";
-    const text = rawText.replace(/[^\t\n\x20-\x7E\u0080-\uFFFF]/g, "").trim();
-    const title = typeof req.body?.title === "string" && req.body.title.trim()
-      ? req.body.title.trim()
-      : text.slice(0, 60);
+  app.post("/api/requests", writeRateLimit, async (req, res) => {
+    const parsedBody = CreateRequestSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: parsedBody.error.issues[0]?.message ?? "Invalid request body" },
+      });
+    }
+    const text = parsedBody.data.text.replace(/[^\t\n\x20-\x7E\u0080-\uFFFF]/g, "").trim();
     if (text.length < 1) {
       return res.status(400).json({
         error: { code: "VALIDATION_ERROR", message: "text must contain at least 1 character" },
@@ -78,8 +139,10 @@ export function createApp(db: Db) {
         error: { code: "VALIDATION_ERROR", message: "text exceeds the input limit" },
       });
     }
+    const title = parsedBody.data.title?.trim() || text.slice(0, 60);
 
     const id = nanoid(10);
+    res.locals.requestId = id;
     await db.tx(async (q) => {
       await q.query(
         "insert into requests(id,title,current_version) values($1,$2,0)",
@@ -126,19 +189,57 @@ export function createApp(db: Db) {
       return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
     }
 
-    const [sourcesResult, items, proposals, questions, versions, runResult] = await Promise.all([
+    const [sourcesResult, allItems, proposals, questions, versions, runResult] = await Promise.all([
       getSources(db, req.params.id),
       getItems(db, req.params.id),
-      db.query("select * from proposals where request_id=$1 order by created_at", [req.params.id]),
-      db.query("select * from questions where request_id=$1 order by rank", [req.params.id]),
-      db.query("select * from brief_versions where request_id=$1 order by version", [req.params.id]),
+      db.query<{
+        id: number | string;
+        request_id: string;
+        kind: "change_item" | "add_item" | "conflict" | "repeat";
+        ref: string | null;
+        payload: Record<string, unknown>;
+        source_label: string;
+        quote: string;
+        start_offset: number;
+        end_offset: number;
+        rationale: string;
+        base_version: number;
+        state: "pending" | "approved" | "edited" | "rejected";
+        created_by: string;
+        created_at: string | Date;
+        decided_at: string | Date | null;
+      }>("select * from proposals where request_id=$1 order by created_at", [req.params.id]),
+      db.query<{
+        id: number | string;
+        request_id: string;
+        ref: string;
+        text: string;
+        rank: number;
+        total: number;
+        band: "Low" | "Medium" | "High";
+        run_id: string;
+        created_at: string | Date;
+      }>("select * from questions where request_id=$1 order by rank", [req.params.id]),
+      db.query<{
+        id: number | string;
+        request_id: string;
+        version: number;
+        markdown: string;
+        snapshot: Record<string, unknown>;
+        created_at: string | Date;
+      }>("select * from brief_versions where request_id=$1 order by version", [req.params.id]),
       db.query(
         "select * from agent_runs where request_id=$1 order by started_at desc limit 1",
         [req.params.id],
       ),
     ]);
 
-    const mappedItems = items.map((item) => ({
+    const currentItems = new Map<string, (typeof allItems)[number]>();
+    for (const item of allItems) currentItems.set(item.ref, item);
+    const orderedCurrentItems = Array.from(currentItems.values()).sort(
+      (a, b) => Number(a.ref.slice(1)) - Number(b.ref.slice(1)),
+    );
+    const mappedItems = orderedCurrentItems.map((item) => ({
       id: item.id,
       requestId: item.request_id,
       ref: item.ref,
@@ -205,9 +306,42 @@ export function createApp(db: Db) {
         createdAt: new Date(source.created_at).toISOString(),
       })),
       items: mappedItems,
-      proposals: proposals.rows,
-      questions: questions.rows,
-      versions: versions.rows,
+      proposals: proposals.rows.map((proposal) => ({
+        id: proposal.id,
+        requestId: proposal.request_id,
+        kind: proposal.kind,
+        ref: proposal.ref,
+        payload: proposal.payload,
+        sourceLabel: proposal.source_label,
+        quote: proposal.quote,
+        startOffset: Number(proposal.start_offset),
+        endOffset: Number(proposal.end_offset),
+        rationale: proposal.rationale,
+        baseVersion: Number(proposal.base_version),
+        state: proposal.state,
+        createdBy: proposal.created_by,
+        createdAt: new Date(proposal.created_at).toISOString(),
+        decidedAt: proposal.decided_at ? new Date(proposal.decided_at).toISOString() : null,
+      })),
+      questions: questions.rows.map((question) => ({
+        id: question.id,
+        requestId: question.request_id,
+        ref: question.ref,
+        text: question.text,
+        rank: Number(question.rank),
+        total: Number(question.total),
+        band: question.band,
+        runId: question.run_id,
+        createdAt: new Date(question.created_at).toISOString(),
+      })),
+      versions: versions.rows.map((version) => ({
+        id: version.id,
+        requestId: version.request_id,
+        version: Number(version.version),
+        markdown: version.markdown,
+        snapshot: version.snapshot,
+        createdAt: new Date(version.created_at).toISOString(),
+      })),
       currentVersion: Number(requestRow.current_version),
       activeRun,
       injectionSuspected: sourcesResult.rows.some((source) => detectInjection(source.text)),
@@ -215,32 +349,73 @@ export function createApp(db: Db) {
   });
 
   app.get("/api/runs/:runId", async (req, res) => {
-    const runResult = await db.query(
+    const runResult = await db.query<{
+      id: string;
+      request_id: string;
+      trigger: "initial" | "reply" | "retry";
+      state: "running" | "succeeded" | "partial" | "failed";
+      fallback_used: boolean;
+      started_at: string | Date;
+      ended_at: string | Date | null;
+      error_code: string | null;
+      tool_calls: number;
+      input_tokens: number;
+      output_tokens: number;
+    }>(
       "select * from agent_runs where id=$1",
       [req.params.runId],
     );
-    const run = runResult.rows[0] as
-      | {
-          id: string;
-          state: string;
-          fallback_used: boolean;
-          tool_calls: number;
-          input_tokens: number;
-          output_tokens: number;
-        }
-      | undefined;
+    const run = runResult.rows[0];
     if (!run) return res.status(404).json({ error: { code: "NOT_FOUND", message: "Run not found" } });
-    const steps = await db.query(
+    const steps = await db.query<{
+      id: number | string;
+      run_id: string;
+      seq: number;
+      agent: string;
+      kind: "model_call" | "tool_call" | "handoff" | "retry";
+      tool: string | null;
+      args_summary: string | null;
+      result_status: "ok" | "error" | "rejected";
+      error_code: string | null;
+      duration_ms: number;
+      input_tokens: number;
+      output_tokens: number;
+      created_at: string | Date;
+    }>(
       "select * from agent_steps where run_id=$1 order by seq",
       [req.params.runId],
     );
+    const toolCalls = steps.rows.filter((step) => step.kind === "tool_call").length;
+    const inputTokens = steps.rows.reduce((total, step) => total + Number(step.input_tokens), 0);
+    const outputTokens = steps.rows.reduce((total, step) => total + Number(step.output_tokens), 0);
     return res.json({
       id: run.id,
+      requestId: run.request_id,
+      trigger: run.trigger,
       state: run.state,
       fallbackUsed: run.fallback_used,
-      toolCalls: Number(run.tool_calls),
-      tokens: Number(run.input_tokens) + Number(run.output_tokens),
-      steps: steps.rows,
+      startedAt: new Date(run.started_at).toISOString(),
+      endedAt: run.ended_at ? new Date(run.ended_at).toISOString() : null,
+      errorCode: run.error_code,
+      toolCalls,
+      inputTokens,
+      outputTokens,
+      tokens: inputTokens + outputTokens,
+      steps: steps.rows.map((step) => ({
+        id: step.id,
+        runId: step.run_id,
+        seq: Number(step.seq),
+        agent: step.agent,
+        kind: step.kind,
+        tool: step.tool,
+        argsSummary: step.args_summary,
+        resultStatus: step.result_status,
+        errorCode: step.error_code,
+        durationMs: Number(step.duration_ms),
+        inputTokens: Number(step.input_tokens),
+        outputTokens: Number(step.output_tokens),
+        createdAt: new Date(step.created_at).toISOString(),
+      })),
     });
   });
 
@@ -284,11 +459,53 @@ export function createApp(db: Db) {
     if (!request.rows[0]) {
       return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
     }
-    const history = await db.query(
+    const history = await db.query<{
+      id: number | string;
+      request_id: string;
+      ref: string;
+      revision: number;
+      statement: string;
+      category: "functional" | "design" | "schedule" | "commercial" | "technical" | "content" | "acceptance" | "integration" | "other";
+      status: "Confirmed" | "Unclear" | "Missing" | "Excluded";
+      source_label: string | null;
+      quote: string | null;
+      start_offset: number | null;
+      end_offset: number | null;
+      evidence_type: "quote" | "absence";
+      rationale: string;
+      flags: string[];
+      related: string[];
+      risk: unknown | null;
+      review_state: "pending" | "edited" | "approved" | "rejected";
+      created_by: string;
+      created_at: string | Date;
+    }>(
       "select * from items where request_id=$1 and ref=$2 order by revision",
       [req.params.id, req.params.ref],
     );
-    return res.json({ items: history.rows });
+    return res.json({
+      items: history.rows.map((item) => ({
+        id: item.id,
+        requestId: item.request_id,
+        ref: item.ref,
+        revision: Number(item.revision),
+        statement: item.statement,
+        category: item.category,
+        status: item.status,
+        sourceLabel: item.source_label,
+        quote: item.quote,
+        startOffset: item.start_offset,
+        endOffset: item.end_offset,
+        evidenceType: item.evidence_type,
+        rationale: item.rationale,
+        flags: Array.isArray(item.flags) ? item.flags : [],
+        related: Array.isArray(item.related) ? item.related : [],
+        risk: item.risk,
+        reviewState: item.review_state,
+        createdBy: item.created_by,
+        createdAt: new Date(item.created_at).toISOString(),
+      })),
+    });
   });
 
   app.post("/api/requests/:id/runs/retry", async (req, res) => {
@@ -303,14 +520,34 @@ export function createApp(db: Db) {
     if (active.rows[0]) {
       return res.status(409).json({ error: { code: "RUN_IN_PROGRESS", message: "An analysis is already running" } });
     }
+    const previousRun = await db.query<{
+      trigger: "initial" | "reply" | "retry";
+      state: "running" | "succeeded" | "partial" | "failed";
+    }>(
+      "select trigger,state from agent_runs where request_id=$1 order by started_at desc limit 1",
+      [req.params.id],
+    );
+    if (!previousRun.rows[0] || !["failed", "partial"].includes(previousRun.rows[0].state)) {
+      return res.status(422).json({
+        error: { code: "RULE_VIOLATION", message: "Only a failed or partial analysis can be retried" },
+      });
+    }
     const runId = nanoid(12);
+    const replySource = await db.query(
+      "select id from sources where request_id=$1 and kind='reply' limit 1",
+      [req.params.id],
+    );
     setImmediate(() => {
-      void runInitialPipeline(db, req.params.id, runId);
+      if (replySource.rows.length > 0) {
+        void runReplyPipeline(db, req.params.id, runId, "retry");
+      } else {
+        void runInitialPipeline(db, req.params.id, runId, "retry");
+      }
     });
     return res.status(202).json({ runId });
   });
 
-  app.post("/api/requests/:id/replies", async (req, res) => {
+  app.post("/api/requests/:id/replies", writeRateLimit, async (req, res) => {
     const requestResult = await db.query<{ id: string; current_version: number }>(
       "select id,current_version from requests where id=$1",
       [req.params.id],
@@ -329,8 +566,13 @@ export function createApp(db: Db) {
     if (active.rows[0]) {
       return res.status(409).json({ error: { code: "RUN_IN_PROGRESS", message: "An analysis is already running" } });
     }
-    const parsedText = typeof req.body?.text === "string" ? req.body.text : "";
-    const text = parsedText.replace(/[^\t\n\x20-\x7E\u0080-\uFFFF]/g, "").trim();
+    const parsedBody = ReplyRequestSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: parsedBody.error.issues[0]?.message ?? "Invalid reply body" },
+      });
+    }
+    const text = parsedBody.data.text.replace(/[^\t\n\x20-\x7E\u0080-\uFFFF]/g, "").trim();
     if (!text) {
       return res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "text must contain at least 1 character" } });
     }
@@ -348,8 +590,9 @@ export function createApp(db: Db) {
       [req.params.id, sourceLabel, text],
     );
     const runId = nanoid(12);
+    const requestId = String(req.params.id);
     setImmediate(() => {
-      void runReplyPipeline(db, req.params.id, runId);
+      void runReplyPipeline(db, requestId, runId);
     });
     return res.status(202).json({ sourceLabel, runId });
   });
@@ -415,8 +658,18 @@ export function createApp(db: Db) {
   });
 
   app.delete("/api/requests/:id", async (req, res) => {
-    await db.query("delete from requests where id=$1", [req.params.id]);
+    const result = await db.query(
+      "delete from requests where id=$1 returning id",
+      [req.params.id],
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: { code: "NOT_FOUND", message: "Request not found" } });
+    }
     return res.status(204).send();
+  });
+
+  app.all("/api/*", (_req, res) => {
+    return res.status(404).json({ error: { code: "NOT_FOUND", message: "API route not found" } });
   });
 
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -433,12 +686,23 @@ export function createApp(db: Db) {
   });
 
   app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
-    void next;
-    if (error instanceof SyntaxError) {
+    if (
+      error instanceof SyntaxError
+      && "status" in error
+      && error.status === 400
+      && "type" in error
+      && error.type === "entity.parse.failed"
+    ) {
       return res.status(400).json({
         error: { code: "VALIDATION_ERROR", message: "Invalid JSON body" },
       });
     }
+    if (typeof error === "object" && error !== null && "type" in error && error.type === "entity.too.large") {
+      return res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "Request body exceeds 32 KB" },
+      });
+    }
+    void next;
     return res.status(500).json({
       error: { code: "INTERNAL", message: "An internal error occurred" },
     });

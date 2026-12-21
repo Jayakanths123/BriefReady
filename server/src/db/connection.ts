@@ -50,9 +50,10 @@ export class PgliteDb implements Db {
 export class PgDb implements Db {
   private readonly pool: pg.Pool;
 
-  constructor(connectionString: string) {
+  constructor(connectionString: string, searchPath?: string) {
     this.pool = new pg.Pool({
       connectionString,
+      options: searchPath ? `-c search_path=${searchPath}` : undefined,
       max: 5,
       ssl: connectionString.includes("supabase")
         ? { rejectUnauthorized: false }

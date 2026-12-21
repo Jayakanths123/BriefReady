@@ -10,8 +10,13 @@ import { runRisk } from "./risk.js";
 import { runClarification } from "./clarification.js";
 import { runReply } from "./reply.js";
 
-export async function runInitialPipeline(db: Db, requestId: string, runId: string): Promise<void> {
-  await insertAgentRun(db, { id: runId, requestId, trigger: "initial" });
+export async function runInitialPipeline(
+  db: Db,
+  requestId: string,
+  runId: string,
+  trigger: "initial" | "retry" = "initial",
+): Promise<void> {
+  await insertAgentRun(db, { id: runId, requestId, trigger });
   try {
     const sourcesResult = await getSources(db, requestId);
     const sources = sourcesResult.rows.map((source) => ({
@@ -53,8 +58,13 @@ export async function runInitialPipeline(db: Db, requestId: string, runId: strin
   }
 }
 
-export async function runReplyPipeline(db: Db, requestId: string, runId: string): Promise<void> {
-  await insertAgentRun(db, { id: runId, requestId, trigger: "reply" });
+export async function runReplyPipeline(
+  db: Db,
+  requestId: string,
+  runId: string,
+  trigger: "reply" | "retry" = "reply",
+): Promise<void> {
+  await insertAgentRun(db, { id: runId, requestId, trigger });
   try {
     const sourcesResult = await getSources(db, requestId);
     const sources = sourcesResult.rows.map((source) => ({

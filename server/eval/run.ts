@@ -1,80 +1,160 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PgliteDb } from "../src/db/connection.js";
-import { runMigrations } from "../src/db/migrate.js";
 import { fileURLToPath } from "node:url";
-import { nanoid } from "nanoid";
-import { runInitialPipeline } from "../src/agents/pipeline.js";
-import { getItems } from "../src/repos/items.js";
 
-type Sample = {
-  id: string;
-  holdout: boolean;
-  labelled: boolean;
-  source: string;
-  expectedItems: Array<{ statementKeyword: string; status: string; quote: string | null }>;
-  expectedMissing: string[];
-};
+type JsonRecord = Record<string, unknown>;
 
+const apiBaseUrl = (process.env.API_BASE_URL ?? "http://localhost:4000").replace(/\/+$/, "");
 const here = path.dirname(fileURLToPath(import.meta.url));
-const samples = JSON.parse(
-  await fs.readFile(path.join(here, "samples.json"), "utf8"),
-) as Sample[];
 
-const labelled = samples.filter((sample) => sample.labelled);
-const db = await PgliteDb.create();
-await runMigrations(db);
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  const body = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = body ? JSON.parse(body) as unknown : {};
+  } catch {
+    throw new Error(`Backend returned invalid JSON (${response.status})`);
+  }
+  if (!response.ok) {
+    const message = typeof parsed === "object" && parsed !== null && "error" in parsed
+      ? String((parsed as { error?: { message?: unknown } }).error?.message ?? "Backend request failed")
+      : "Backend request failed";
+    throw new Error(`${response.status}: ${message}`);
+  }
+  return parsed as T;
+}
 
-const results: Array<Record<string, unknown>> = [];
+const health = await getJson<{ ok: boolean; provider: string; model: string }>(
+  `${apiBaseUrl}/api/health`,
+);
+const requestList = await getJson<{
+  requests: Array<{ id: string; title: string; currentVersion: number }>;
+}>(`${apiBaseUrl}/api/requests`);
+
+let itemCount = 0;
+let quoteCount = 0;
+let validQuoteCount = 0;
+let missingCount = 0;
+let validMissingCount = 0;
+let runCount = 0;
+let stepCount = 0;
+let toolCallCount = 0;
+let tokenCount = 0;
+let fallbackCount = 0;
 const failures: string[] = [];
-for (const sample of labelled) {
-  if (!sample.source) continue;
-  const requestId = nanoid(10);
-  const runId = nanoid(12);
-  await db.query("insert into requests(id,title) values($1,$2)", [requestId, sample.id]);
-  await db.query(
-    "insert into sources(request_id,label,kind,text) values($1,'S1','request',$2)",
-    [requestId, sample.source],
-  );
-  await runInitialPipeline(db, requestId, runId);
-  const items = await getItems(db, requestId);
-  let quoteValid = true;
-  for (const item of items) {
-    if (item.status !== "Missing") {
-      const source = sample.source;
-      if (item.quote && source.slice(item.start_offset ?? -1, item.end_offset ?? -1) !== item.quote) {
-        quoteValid = false;
+const requests: Array<JsonRecord> = [];
+
+for (const listedRequest of requestList.requests) {
+  const snapshot = await getJson<{
+    request: { id: string; title: string; currentVersion: number };
+    sources: Array<{ label: string; text: string }>;
+    items: Array<{
+      ref: string;
+      status: string;
+      sourceLabel: string | null;
+      quote: string | null;
+      startOffset: number | null;
+      endOffset: number | null;
+      rationale: string;
+    }>;
+    activeRun: null | { id: string; state: string };
+  }>(`${apiBaseUrl}/api/requests/${encodeURIComponent(listedRequest.id)}`);
+
+  const sourceByLabel = new Map(snapshot.sources.map((source) => [source.label, source.text]));
+  const requestMetrics = {
+    id: snapshot.request.id,
+    currentVersion: snapshot.request.currentVersion,
+    itemCount: snapshot.items.length,
+    quoteCount: 0,
+    validQuoteCount: 0,
+    missingCount: 0,
+    validMissingCount: 0,
+    runState: snapshot.activeRun?.state ?? null,
+    fallbackUsed: false,
+    stepCount: 0,
+    toolCallCount: 0,
+    tokenCount: 0,
+  };
+
+  for (const item of snapshot.items) {
+    itemCount += 1;
+    if (item.status === "Missing") {
+      missingCount += 1;
+      requestMetrics.missingCount += 1;
+      if (!item.quote && item.sourceLabel === null && item.rationale.trim().length >= 15) {
+        validMissingCount += 1;
+        requestMetrics.validMissingCount += 1;
+      } else {
+        failures.push(`${snapshot.request.id}/${item.ref}: invalid Missing-item evidence`);
       }
+      continue;
+    }
+
+    quoteCount += 1;
+    requestMetrics.quoteCount += 1;
+    const source = item.sourceLabel ? sourceByLabel.get(item.sourceLabel) : undefined;
+    const valid = source !== undefined
+      && item.quote !== null
+      && item.startOffset !== null
+      && item.endOffset !== null
+      && source.slice(item.startOffset, item.endOffset) === item.quote;
+    if (valid) {
+      validQuoteCount += 1;
+      requestMetrics.validQuoteCount += 1;
+    } else {
+      failures.push(`${snapshot.request.id}/${item.ref}: quote offsets do not match persisted source`);
     }
   }
-  let statusMatches = 0;
-  for (const expected of sample.expectedItems) {
-    const found = items.find((item) =>
-      item.statement.toLocaleLowerCase().includes(expected.statementKeyword.toLocaleLowerCase()),
+
+  if (snapshot.activeRun) {
+    const run = await getJson<{
+      id: string;
+      state: string;
+      fallbackUsed: boolean;
+      toolCalls: number;
+      tokens: number;
+      steps: Array<{ kind: string; inputTokens: number; outputTokens: number }>;
+    }>(`${apiBaseUrl}/api/runs/${encodeURIComponent(snapshot.activeRun.id)}`);
+    runCount += 1;
+    const runTools = run.steps.filter((step) => step.kind === "tool_call").length;
+    const runTokens = run.steps.reduce(
+      (total, step) => total + step.inputTokens + step.outputTokens,
+      0,
     );
-    if (found?.status === expected.status) statusMatches += 1;
+    stepCount += run.steps.length;
+    toolCallCount += runTools;
+    tokenCount += runTokens;
+    fallbackCount += Number(run.fallbackUsed);
+    requestMetrics.runState = run.state;
+    requestMetrics.fallbackUsed = run.fallbackUsed;
+    requestMetrics.stepCount = run.steps.length;
+    requestMetrics.toolCallCount = runTools;
+    requestMetrics.tokenCount = runTokens;
   }
-  const statusAccuracy = sample.expectedItems.length
-    ? statusMatches / sample.expectedItems.length
-    : null;
-  if (!quoteValid) failures.push(`${sample.id}: invalid quote`);
-  results.push({
-    id: sample.id,
-    holdout: sample.holdout,
-    quoteValid,
-    statusAccuracy,
-  });
+  requests.push(requestMetrics);
 }
 
 const report = {
-  provider: "mock",
-  labelledSampleCount: labelled.length,
-  unlabelledTemplateCount: samples.length - labelled.length,
-  results,
+  source: "live backend API",
+  apiBaseUrl,
+  provider: health.provider,
+  model: health.model,
+  generatedAt: new Date().toISOString(),
+  requestCount: requests.length,
+  itemCount,
+  quoteValidityRate: quoteCount === 0 ? null : validQuoteCount / quoteCount,
+  missingInvariantRate: missingCount === 0 ? null : validMissingCount / missingCount,
+  averageStepsPerRun: runCount === 0 ? null : stepCount / runCount,
+  averageToolCallsPerRun: runCount === 0 ? null : toolCallCount / runCount,
+  averageTokensPerRun: runCount === 0 ? null : tokenCount / runCount,
+  fallbackRate: runCount === 0 ? null : fallbackCount / runCount,
   failures,
+  requests,
 };
 
-await fs.mkdir(path.resolve(here, "../../eval"), { recursive: true });
-await fs.writeFile(path.resolve(here, "../../eval/results.json"), JSON.stringify(report, null, 2));
+const outputPath = path.resolve(here, "../../eval/results.json");
+await fs.mkdir(path.dirname(outputPath), { recursive: true });
+await fs.writeFile(outputPath, JSON.stringify(report, null, 2), "utf8");
 console.log(JSON.stringify(report, null, 2));
-await db.close();
+if (failures.length > 0) process.exitCode = 1;

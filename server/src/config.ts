@@ -1,5 +1,11 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+if (process.env.NODE_ENV !== "test") {
+  dotenv.config({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../.env") });
+}
 
 const configSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
@@ -8,10 +14,11 @@ const configSchema = z.object({
   DATABASE_URL: z.string().optional().default(""),
   PGLITE_DIR: z.string().default("./data/pglite"),
   CORS_ORIGIN: z.string().default("http://localhost:3000"),
-  LLM_PROVIDER: z.enum(["anthropic", "openai", "mock"]).default("mock"),
+  LLM_PROVIDER: z.enum(["anthropic", "openai", "gemini", "mock"]).default("mock"),
   LLM_MODEL: z.string().optional().default(""),
   ANTHROPIC_API_KEY: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
+  GEMINI_API_KEY: z.string().optional().default(""),
   MAX_INPUT_CHARS: z.coerce.number().int().positive().default(6000),
   MODEL_TIMEOUT_MS: z.coerce.number().int().positive().default(30000),
   MODEL_RETRIES: z.coerce.number().int().nonnegative().default(1),
@@ -31,4 +38,7 @@ if (config.LLM_PROVIDER === "anthropic" && !config.ANTHROPIC_API_KEY) {
 }
 if (config.LLM_PROVIDER === "openai" && !config.OPENAI_API_KEY) {
   throw new Error("LLM_PROVIDER=openai requires OPENAI_API_KEY");
+}
+if (config.LLM_PROVIDER === "gemini" && !config.GEMINI_API_KEY) {
+  throw new Error("LLM_PROVIDER=gemini requires GEMINI_API_KEY");
 }

@@ -50,15 +50,15 @@ export function validateItem(
     const language = analyzeLanguage(item.quote);
     if (item.status === "Confirmed" && language.condition.length > 0) {
       addFlags.push("condition_conflict", "status_forced_by_rule");
-      return { ok: true, errors, forcedStatus: "Unclear", addFlags };
+      return { ok: errors.length === 0, errors, forcedStatus: "Unclear", addFlags };
     }
     if (item.status !== "Excluded" && language.negation.length > 0) {
       addFlags.push("negation_conflict", "status_forced_by_rule");
-      return { ok: true, errors, forcedStatus: "Excluded", addFlags };
+      return { ok: errors.length === 0, errors, forcedStatus: "Excluded", addFlags };
     }
     if (item.status === "Excluded" && language.negation.length === 0) {
       addFlags.push("status_forced_by_rule");
-      return { ok: true, errors, forcedStatus: "Unclear", addFlags };
+      return { ok: errors.length === 0, errors, forcedStatus: "Unclear", addFlags };
     }
   }
 
@@ -68,7 +68,7 @@ export function validateItem(
       addFlags.push("vague_date");
       if (item.status === "Confirmed") {
         addFlags.push("status_forced_by_rule");
-        return { ok: true, errors, forcedStatus: "Unclear", addFlags };
+        return { ok: errors.length === 0, errors, forcedStatus: "Unclear", addFlags };
       }
     }
   }

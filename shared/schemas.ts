@@ -202,3 +202,62 @@ export const ApproveRequestSchema = z.object({
   approveAll: z.boolean().default(false),
   decisions: z.array(ApprovalDecisionSchema).default([]),
 });
+export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>;
+export type ApproveRequest = z.infer<typeof ApproveRequestSchema>;
+
+export const CreateRequestResponseSchema = z.object({
+  requestId: z.string(),
+  sourceLabel: z.string(),
+  runId: z.string(),
+});
+
+export const ReplyResponseSchema = z.object({
+  sourceLabel: z.string(),
+  runId: z.string(),
+});
+
+export const ApproveResponseSchema = z.object({
+  version: z.number().int().nonnegative(),
+  brief: z.string(),
+});
+
+export const BriefResponseSchema = z.object({
+  version: z.number().int().positive(),
+  markdown: z.string(),
+  snapshot: z.record(z.string(), z.unknown()),
+  createdAt: z.string(),
+});
+
+export const RequestListSchema = z.object({
+  requests: z.array(z.object({
+    id: z.string(),
+    title: z.string(),
+    currentVersion: z.number().int().nonnegative(),
+    createdAt: z.string(),
+  })),
+});
+
+export const RunResponseSchema = AgentRunSchema.extend({
+  tokens: z.number().int().nonnegative(),
+  steps: z.array(AgentStepSchema),
+});
+
+export const ItemHistoryResponseSchema = z.object({
+  items: z.array(ItemSchema),
+});
+
+export const ApiErrorSchema = z.object({
+  error: z.object({
+    code: z.string(),
+    message: z.string(),
+    details: z.unknown().optional(),
+  }),
+});
+
+export type CreateRequestResponse = z.infer<typeof CreateRequestResponseSchema>;
+export type ReplyResponse = z.infer<typeof ReplyResponseSchema>;
+export type ApproveResponse = z.infer<typeof ApproveResponseSchema>;
+export type BriefResponse = z.infer<typeof BriefResponseSchema>;
+export type RequestList = z.infer<typeof RequestListSchema>;
+export type RunResponse = z.infer<typeof RunResponseSchema>;
+export type ItemHistoryResponse = z.infer<typeof ItemHistoryResponseSchema>;
