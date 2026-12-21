@@ -13,3 +13,8 @@
 - Assumption: Gemini tool-call history must echo the `thought` step `signature` back on the replayed `function_call` step; the adapter stores it as `Block.thought_signature`.
 - Assumption: Gemini free tier allows ~20 requests/day for `gemini-helium`; live probes P3–P6 were NOT TESTED after quota exhaustion and are marked as such in docs/LLM_PROBE.md.
 - Assumption: no git remote is configured in this environment, so Part A/B branches and commits are local; PRs 1 and 2 are reported as blocked rather than fabricated.
+- Assumption: live Gemini end-to-end runs (Step 4 with the real key) are NOT TESTED — the gemini-helium free-tier quota (20 requests/day) was exhausted by the Step 3 probe; dress-shop, golden and injection checks ran in rules/mock mode instead.
+- Assumption: real PostgreSQL 16 tests (Step 5.2) are NOT TESTED — no Docker daemon, no psql, and no TEST_DATABASE_URL/DATABASE_URL in this environment.
+- Assumption: Retry-After values are honoured but capped at 30 s inside withRetry so a multi-hour provider backoff cannot stall a pipeline run; the run then fails over to the next provider or rules mode.
+- Assumption: the client supports `?request=<id>` to deep-link a saved request; added so the analysis screen can be verified/screenshot without UI automation.
+- Assumption: an unreadable pre-existing `server/data/pglite` directory was renamed to `pglite.unreadable-bak` (PGlite could not open it, "unreachable"); it is git-ignored local data, not source.

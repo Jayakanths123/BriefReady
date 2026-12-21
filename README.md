@@ -13,7 +13,20 @@ npm install
 npm run dev
 ```
 
-Open the client at `http://localhost:3000`. The API listens at `http://localhost:4000`; migrations run automatically when the server starts. With the default settings, the server uses a local PGlite database and the mock LLM provider.
+Open the client at `http://localhost:3000`. The API listens at `http://localhost:4000`; migrations run automatically when the server starts. With the default settings, the server uses a file-backed PGlite database in `server/data/pglite` (git-ignored, survives restarts) and the mock LLM provider. Set `PGLITE_DIR=memory://` for a throwaway in-memory database.
+
+If the AI provider key is missing or every provider fails, the pipeline falls back to the deterministic rules engine automatically; runs are labelled `rules mode (no AI)` in the UI.
+
+For a production-like run:
+
+```powershell
+npm run build
+npm run start
+```
+
+The API then serves the built client itself on `http://localhost:4000` — no separate client server or `vite preview` needed.
+
+Health and readiness probes: `GET /api/health` and `GET /api/ready` (checks DB reachability, applied migrations, and provider configuration). The client waits for the API and retries with backoff while it restarts; if it stays unreachable it shows "Can't reach the API" with a Retry button.
 
 To run the production container:
 
@@ -42,8 +55,11 @@ Copy `.env.example` to `.env` to override defaults. Common settings:
 | `PGLITE_DIR` | Persistent local database directory |
 | `DATABASE_URL` | PostgreSQL/Supabase connection string when using that driver |
 | `CORS_ORIGIN` | Allowed client origin |
-| `LLM_PROVIDER` | `mock`, `anthropic`, `openai`, or `gemini` |
+| `LLM_PROVIDER` | `mock`, `rules`, `anthropic`, `openai`, or `gemini` |
 | `LLM_MODEL` | Optional model override |
+| `LLM_TOOL_MODE` | `native` or `json_action` tool calling (default `native`) |
+| `LLM_MAX_CONCURRENCY` | Max simultaneous provider calls (Gemini defaults to `1`) |
+| `LLM_DAILY_CALL_CAP` | Daily provider call cap (default `500`) |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` | Server-side provider credentials; never put credentials in the client or commit them |
 | `MAX_INPUT_CHARS` | Maximum request/reply length (default `6000`) |
 
@@ -53,7 +69,9 @@ See `.env.example` for timeout, retry, and agent limits.
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Start client and API in development |
+| `npm run dev` | Start client and API in development (Vite proxies `/api` to `:4000`) |
+| `npm run dev:mock` | Same, with the deterministic mock/rules providers |
+| `npm run start` | Serve the built client and API from `:4000` after `npm run build` |
 | `npm run build` | Build all workspaces |
 | `npm run typecheck` | Type-check all workspaces |
 | `npm run lint` | Lint server and client |

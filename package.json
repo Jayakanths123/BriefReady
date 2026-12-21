@@ -15,6 +15,7 @@
     "db:reset": "npm run db:reset --workspace=server",
     "eval": "npm run eval --workspace=server",
     "seed": "npm run seed --workspace=server",
+    "start": "npm run start --workspace=server",
     "dev:mock": "LLM_PROVIDER=mock npm run dev"
   },
   "devDependencies": {

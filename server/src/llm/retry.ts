@@ -11,7 +11,7 @@ export function shouldRetry(error: unknown): boolean {
 
 function retryDelayMs(error: unknown, attempt: number): number {
   if (error instanceof ProviderError && typeof error.retryAfterMs === "number") {
-    return error.retryAfterMs;
+    return Math.min(error.retryAfterMs, 30_000);
   }
   const base = Math.min(250 * 2 ** attempt, 2000);
   return base + Math.floor(Math.random() * 100);

@@ -1,7 +1,8 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
-import { briefReadyApi, type ApiRequestSnapshot, type ApiRun } from "./api.js";
+import { briefReadyApi, setApiAvailabilityHandler, type ApiAvailability, type ApiRequestSnapshot, type ApiRun } from "./api.js";
+import { engineLabel, runProblemMessage } from "./runDisplay.js";
 import type { ApprovalDecision, Category, Item, Proposal, Status } from "@briefready/shared";
 const statuses: Status[] = ["Confirmed", "Unclear", "Missing", "Excluded"];
 const categories: Category[] = [
@@ -62,6 +63,12 @@ function App() {
   const [proposalEdit, setProposalEdit] = React.useState<ProposalEdit | null>(null);
   const [history, setHistory] = React.useState<Item[] | null>(null);
   const [activityOpen, setActivityOpen] = React.useState(true);
+  const [apiState, setApiState] = React.useState<ApiAvailability | null>(null);
+
+  React.useEffect(() => {
+    setApiAvailabilityHandler(setApiState);
+    return () => setApiAvailabilityHandler(null);
+  }, []);
 
   function displayError(caught: unknown, fallback: string) {
     setError(caught instanceof Error ? caught.message : fallback);
@@ -78,6 +85,8 @@ function App() {
 
   React.useEffect(() => {
     void refreshRequests();
+    const requested = new URLSearchParams(window.location.search).get("request");
+    if (requested) void loadRequest(requested);
   }, []);
 
   function selectEvidence(id: string | number) {
@@ -164,7 +173,7 @@ function App() {
         if (status.state !== "running") {
           setSnapshot(await briefReadyApi.getRequest(requestId));
           if (status.state === "failed" || status.state === "partial") {
-            setError(status.errorCode ?? "Analysis did not complete. Retry the run to continue.");
+            setError(runProblemMessage(status));
           }
           return;
         }
@@ -428,16 +437,33 @@ function App() {
           {busy ? "Working…" : "Analyze"}
         </button>
 
-        {error && <p role="alert" className="error">{error}</p>}
+        {apiState === "retrying" && (
+          <p className="warning" role="status">Can't reach the API, retrying…</p>
+        )}
+        {apiState === "down" && (
+          <div className="error" role="alert">
+            <p>Can't reach the API. Check that the server is running.</p>
+            <button type="button" className="secondary-button" onClick={() => void refreshRequests()}>
+              Retry
+            </button>
+          </div>
+        )}
+        {error && apiState !== "down" && <p role="alert" className="error">{error}</p>}
         {run && (
           <section className="activity-panel">
             <button type="button" className="text-button" aria-expanded={activityOpen} onClick={() => setActivityOpen(!activityOpen)}>
-              Agent activity · {run.state} {activityOpen ? "−" : "+"}
+              Agent activity · <span className="run-state">{run.state}</span>
+              {activityOpen ? " −" : " +"}
             </button>
             <p>
+              <span className="engine-badge">{engineLabel(run)}</span>
+              {" · "}
               {run.fallbackUsed ? "fallback used · " : ""}
               {run.toolCalls} tool calls · {run.tokens} tokens
             </p>
+            {(run.state === "partial" || run.state === "failed") && run.rootCause && (
+              <p className="warning">{run.rootCause.hint}</p>
+            )}
             {(run.state === "partial" || run.state === "failed") && (
               <button type="button" onClick={retryAnalysis} disabled={busy}>Retry analysis</button>
             )}

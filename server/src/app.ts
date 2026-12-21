@@ -14,7 +14,7 @@ import {
   ApproveRequestSchema,
   CreateRequestSchema,
   ReplyRequestSchema,
-} from "../../shared/dist/schemas.js";
+} from "@briefready/shared";
 import { z } from "zod";
 import { approveRequest, ApproveError } from "./domain/approve.js";
 import path from "node:path";
@@ -112,13 +112,45 @@ export function createApp(db: Db) {
     res.json({
       ok: true,
       provider: config.LLM_PROVIDER,
-      model: config.LLM_MODEL || (config.LLM_PROVIDER === "anthropic"
-        ? "claude-sonnet-5-5"
-        : config.LLM_PROVIDER === "openai"
-          ? "gpt-4.1-mini"
-          : "mock"),
+      model: config.LLM_PROVIDER === "rules"
+        ? "rules-1.0"
+        : config.LLM_MODEL || (config.LLM_PROVIDER === "anthropic"
+          ? "claude-sonnet-5-5"
+          : config.LLM_PROVIDER === "openai"
+            ? "gpt-4.1-mini"
+            : config.LLM_PROVIDER === "gemini"
+              ? "gemini-3.1-flash-lite"
+              : "mock"),
       version: "0.1.0",
     });
+  });
+
+  app.get("/api/ready", async (_req, res) => {
+    const checks: Record<string, string> = {};
+    let ok = true;
+    try {
+      await db.query("select 1");
+      checks.db = "ok";
+    } catch {
+      checks.db = "unreachable";
+      ok = false;
+    }
+    try {
+      const migrations = await db.query<{ t: string | null }>(
+        "select to_regclass('agent_runs') as t",
+      );
+      checks.migrations = migrations.rows[0]?.t ? "applied" : "missing";
+      if (!migrations.rows[0]?.t) ok = false;
+    } catch {
+      checks.migrations = "unknown";
+    }
+    const providerConfigured = config.LLM_PROVIDER === "rules"
+      || config.LLM_PROVIDER === "mock"
+      || (config.LLM_PROVIDER === "anthropic" && config.ANTHROPIC_API_KEY.length > 0)
+      || (config.LLM_PROVIDER === "openai" && config.OPENAI_API_KEY.length > 0)
+      || (config.LLM_PROVIDER === "gemini" && config.GEMINI_API_KEY.length > 0);
+    checks.provider = providerConfigured ? "configured" : "rules-fallback";
+    res.status(ok ? 200 : 503).json({ ok, checks });
   });
 
   app.post("/api/requests", writeRateLimit, async (req, res) => {
@@ -691,7 +723,9 @@ export function createApp(db: Db) {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const clientDist = [
     path.resolve(process.cwd(), "client/dist"),
+    path.resolve(process.cwd(), "../client/dist"),
     path.resolve(here, "../../../client/dist"),
+    path.resolve(here, "../../../../client/dist"),
   ].find((candidate) => fs.existsSync(candidate)) ?? path.resolve(process.cwd(), "client/dist");
   app.use(express.static(clientDist));
   app.get("*", (req, res, next) => {

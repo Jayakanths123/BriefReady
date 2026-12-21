@@ -33,39 +33,86 @@ export class ApiClientError extends Error {
   }
 }
 
+export type ApiAvailability = "retrying" | "down" | "ok";
+
+const RETRYABLE_STATUSES = new Set([500, 502, 503, 504]);
+const MAX_ATTEMPTS = 5;
+
+let availabilityHandler: ((state: ApiAvailability) => void) | null = null;
+
+export function setApiAvailabilityHandler(handler: ((state: ApiAvailability) => void) | null) {
+  availabilityHandler = handler;
+}
+
+function backoffMs(attempt: number) {
+  return Math.min(400 * 2 ** attempt, 4000) + Math.floor(Math.random() * 150);
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function request<T>(
   path: string,
   schema: RuntimeSchema<T>,
   options?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(path, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      "X-Requested-With": "briefready",
-      ...options?.headers,
-    },
-  });
-  if (response.status === 204) return undefined as T;
+  for (let attempt = 0; ; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "briefready",
+          ...options?.headers,
+        },
+      });
+    } catch {
+      if (attempt + 1 >= MAX_ATTEMPTS) {
+        availabilityHandler?.("down");
+        throw new ApiClientError(
+          "Can't reach the API. Check that the server is running, then retry.",
+          "API_UNREACHABLE",
+          0,
+        );
+      }
+      availabilityHandler?.("retrying");
+      await sleep(backoffMs(attempt));
+      continue;
+    }
 
-  const responseText = await response.text();
-  let body: unknown;
-  try {
-    body = responseText ? JSON.parse(responseText) as unknown : {};
-  } catch {
-    body = {};
+    if (response.status === 204) {
+      availabilityHandler?.("ok");
+      return undefined as T;
+    }
+
+    const responseText = await response.text();
+    let body: unknown;
+    try {
+      body = responseText ? JSON.parse(responseText) as unknown : {};
+    } catch {
+      body = {};
+    }
+    if (!response.ok) {
+      const error = typeof body === "object" && body !== null && "error" in body
+        ? (body as { error?: { code?: string; message?: string } }).error
+        : undefined;
+      if (RETRYABLE_STATUSES.has(response.status) && attempt + 1 < MAX_ATTEMPTS) {
+        availabilityHandler?.("retrying");
+        await sleep(backoffMs(attempt));
+        continue;
+      }
+      if (RETRYABLE_STATUSES.has(response.status)) availabilityHandler?.("down");
+      throw new ApiClientError(
+        error?.message ?? "Request failed",
+        error?.code ?? "INTERNAL",
+        response.status,
+      );
+    }
+    availabilityHandler?.("ok");
+    return schema.parse(body);
   }
-  if (!response.ok) {
-    const error = typeof body === "object" && body !== null && "error" in body
-      ? (body as { error?: { code?: string; message?: string } }).error
-      : undefined;
-    throw new ApiClientError(
-      error?.message ?? "Request failed",
-      error?.code ?? "INTERNAL",
-      response.status,
-    );
-  }
-  return schema.parse(body);
 }
 
 const QuestionsResponseSchema = {
@@ -132,18 +179,10 @@ export const briefReadyApi = {
       method: "POST",
       body: JSON.stringify({}),
     }),
-  deleteRequest: async (requestId: string): Promise<void> => {
-    const response = await fetch(`/api/requests/${encodeURIComponent(requestId)}`, {
-      method: "DELETE",
-      headers: { "X-Requested-With": "briefready" },
-    });
-    if (!response.ok) {
-      const body = await response.json() as { error?: { code?: string; message?: string } };
-      throw new ApiClientError(
-        body.error?.message ?? "Request failed",
-        body.error?.code ?? "INTERNAL",
-        response.status,
-      );
-    }
-  },
+  deleteRequest: (requestId: string) =>
+    request(
+      `/api/requests/${encodeURIComponent(requestId)}`,
+      { parse: () => undefined },
+      { method: "DELETE" },
+    ),
 };

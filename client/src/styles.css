@@ -102,6 +102,8 @@ pre { white-space: pre-wrap; padding: 16px; }
 }
 .activity-steps { max-height: 260px; overflow: auto; padding-left: 24px; }
 .activity-steps li { padding: 4px 0; font-family: monospace; overflow-wrap: anywhere; }
+.run-state { font-weight: 700; }
+.engine-badge { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.9em; }
 .question-row { border-bottom: 1px solid #ddd5c4; padding: 8px 0; }
 .question-row p { margin: 4px 0; }
 .proposal { border-top: 1px solid #ddd5c4; padding: 12px 0; }

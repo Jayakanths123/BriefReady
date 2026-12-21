@@ -96,7 +96,11 @@ export async function createDb(): Promise<Db> {
   if (config.DB_DRIVER === "supabase") {
     return new PgDb(config.DATABASE_URL);
   }
-  if (config.PGLITE_DIR === "./data/pglite" && process.env.NODE_ENV !== "test") {
+  if (
+    config.PGLITE_DIR
+    && config.PGLITE_DIR !== "memory://"
+    && process.env.NODE_ENV !== "test"
+  ) {
     return PgliteDb.create(config.PGLITE_DIR);
   }
   return PgliteDb.create();

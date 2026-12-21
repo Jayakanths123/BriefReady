@@ -16,6 +16,7 @@ export async function runMigrations(db: Db): Promise<string[]> {
     path.resolve(process.cwd(), "supabase/migrations"),
     path.resolve(here, "../../../supabase/migrations"),
     path.resolve(here, "../../../../supabase/migrations"),
+    path.resolve(here, "../../../../../supabase/migrations"),
   ];
   let dir = candidates[0];
   for (const candidate of candidates) {
