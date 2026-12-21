@@ -38,6 +38,26 @@ function failedCause(result: AgentRuntimeResult): RootCause | null {
   return result.state === "finished" ? null : (result.rootCause ?? null);
 }
 
+async function runTotals(db: Db, runId: string) {
+  const result = await db.query<{
+    tool_calls: string;
+    input_tokens: string;
+    output_tokens: string;
+  }>(
+    `select count(*) filter (where kind='tool_call')::text as tool_calls,
+            coalesce(sum(input_tokens),0)::text as input_tokens,
+            coalesce(sum(output_tokens),0)::text as output_tokens
+     from agent_steps where run_id=$1`,
+    [runId],
+  );
+  const row = result.rows[0];
+  return {
+    toolCalls: Number(row?.tool_calls ?? 0),
+    inputTokens: Number(row?.input_tokens ?? 0),
+    outputTokens: Number(row?.output_tokens ?? 0),
+  };
+}
+
 export async function runInitialPipeline(
   db: Db,
   requestId: string,
@@ -73,7 +93,9 @@ export async function runInitialPipeline(
     }
 
     if (!chosen) {
-      await finishAgentRun(db, runId, "failed", lastCause?.code ?? "PROVIDER_ERROR", 0, 0, 0, {
+      const totals = await runTotals(db, runId);
+      await finishAgentRun(db, runId, "failed", lastCause?.code ?? "PROVIDER_ERROR",
+        totals.toolCalls, totals.inputTokens, totals.outputTokens, {
         engine: "rules",
         provider: "none",
         model: "none",
@@ -99,26 +121,28 @@ export async function runInitialPipeline(
       );
     }
     if (failed) {
+      const totals = await runTotals(db, runId);
       await finishAgentRun(
         db,
         runId,
         "partial",
         failedRootCause?.code ?? "AGENT_STEP_LIMIT",
-        0,
-        0,
-        0,
+        totals.toolCalls,
+        totals.inputTokens,
+        totals.outputTokens,
         runMeta(provider, failedRootCause ?? lastCause),
       );
       return;
     }
+    const totals = await runTotals(db, runId);
     await finishAgentRun(
       db,
       runId,
       "succeeded",
       null,
-      0,
-      0,
-      0,
+      totals.toolCalls,
+      totals.inputTokens,
+      totals.outputTokens,
       runMeta(provider, engineFor(provider) === "rules" ? (lastCause ?? (aiConfigured ? null : NO_CREDENTIALS)) : null),
     );
   } catch {
@@ -166,14 +190,15 @@ export async function runReplyPipeline(
       });
       chosen = provider;
       if (clarification.state !== "finished") {
+        const totals = await runTotals(db, runId);
         await finishAgentRun(
           db,
           runId,
           "partial",
           clarification.rootCause?.code ?? "AGENT_STEP_LIMIT",
-          0,
-          0,
-          0,
+          totals.toolCalls,
+          totals.inputTokens,
+          totals.outputTokens,
           runMeta(provider, clarification.rootCause ?? lastCause),
         );
         return;
@@ -182,7 +207,9 @@ export async function runReplyPipeline(
     }
 
     if (!chosen) {
-      await finishAgentRun(db, runId, "failed", lastCause?.code ?? "PROVIDER_ERROR", 0, 0, 0, {
+      const totals = await runTotals(db, runId);
+      await finishAgentRun(db, runId, "failed", lastCause?.code ?? "PROVIDER_ERROR",
+        totals.toolCalls, totals.inputTokens, totals.outputTokens, {
         engine: "rules",
         provider: "none",
         model: "none",
@@ -191,14 +218,15 @@ export async function runReplyPipeline(
       return;
     }
 
+    const totals = await runTotals(db, runId);
     await finishAgentRun(
       db,
       runId,
       "succeeded",
       null,
-      0,
-      0,
-      0,
+      totals.toolCalls,
+      totals.inputTokens,
+      totals.outputTokens,
       runMeta(chosen, engineFor(chosen) === "rules" ? (lastCause ?? (aiConfigured ? null : NO_CREDENTIALS)) : null),
     );
   } catch {

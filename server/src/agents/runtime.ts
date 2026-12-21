@@ -38,7 +38,7 @@ export type AgentRuntimeResult =
   | { state: "step_limit"; summary?: string; rootCause?: RootCause }
   | { state: "error"; summary?: string; rootCause?: RootCause };
 
-function providerToolDef(tool: RegisteredTool): ToolDef {
+export function providerToolDef(tool: RegisteredTool): ToolDef {
   const declared = tool.def.input_schema as Record<string, unknown> | undefined;
   if (declared && typeof declared === "object" && declared.properties) {
     return tool.def;
@@ -75,7 +75,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
         system: `[[agent:${options.name}]]\n${options.system}`,
         messages,
         tools: Object.values(options.tools).map(providerToolDef),
-        maxTokens: 2000,
+        maxTokens: 4096,
         timeoutMs: 30000,
       });
     } catch (error) {
@@ -112,9 +112,13 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
     if (toolUses.length === 0) {
       if (!nudged) {
         nudged = true;
+        const names = Object.keys(options.tools).join(", ");
         messages.push({
           role: "user",
-          content: [{ type: "text", text: "Use your tools, then call finish." }],
+          content: [{
+            type: "text",
+            text: `You must call one of your tools (${names}), then call finish.`,
+          }],
         });
         continue;
       }
@@ -145,14 +149,17 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
             is_error: true,
           }],
         });
-        if (consecutiveInvalid >= 2) return malformedResult(options);
+        if (consecutiveInvalid >= 3) return malformedResult(options);
         continue;
       }
 
       const parsed = tool.schema.safeParse(toolUse.input);
       if (!parsed.success) {
         consecutiveInvalid += 1;
-        const message = parsed.error.issues[0]?.message ?? "Invalid tool arguments";
+        const message = parsed.error.issues
+          .slice(0, 3)
+          .map((issue) => `${issue.path.join(".") || "args"}: ${issue.message}`)
+          .join("; ");
         messages.push({
           role: "user",
           content: [{
@@ -174,7 +181,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
           0,
           toolUse.input,
         );
-        if (consecutiveInvalid >= 2) return malformedResult(options);
+        if (consecutiveInvalid >= 3) return malformedResult(options);
         continue;
       }
 

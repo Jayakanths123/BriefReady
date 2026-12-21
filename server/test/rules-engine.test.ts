@@ -125,6 +125,30 @@ describe("Rules engine fallback", () => {
     for (const question of questions.rows) {
       expect(question.text.trim().endsWith("?")).toBe(true);
     }
+
+    const totals = await db.query<{
+      tool_calls: number;
+      input_tokens: number;
+      output_tokens: number;
+    }>(
+      "select tool_calls,input_tokens,output_tokens from agent_runs where id=$1",
+      [runId],
+    );
+    const stepTotals = await db.query<{
+      tool_calls: string;
+      input_tokens: string;
+      output_tokens: string;
+    }>(
+      `select count(*) filter (where kind='tool_call')::text as tool_calls,
+              coalesce(sum(input_tokens),0)::text as input_tokens,
+              coalesce(sum(output_tokens),0)::text as output_tokens
+       from agent_steps where run_id=$1`,
+      [runId],
+    );
+    expect(totals.rows[0].tool_calls).toBe(Number(stepTotals.rows[0].tool_calls));
+    expect(totals.rows[0].input_tokens).toBe(Number(stepTotals.rows[0].input_tokens));
+    expect(totals.rows[0].output_tokens).toBe(Number(stepTotals.rows[0].output_tokens));
+    expect(totals.rows[0].tool_calls).toBeGreaterThan(0);
   });
 
   it("falls back to rules when every AI provider fails and keeps the root cause", async () => {

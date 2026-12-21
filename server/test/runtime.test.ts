@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { Db } from "../src/db/connection.js";
 import { runMigrations } from "../src/db/migrate.js";
-import { runAgent, type RegisteredTool } from "../src/agents/runtime.js";
+import { providerToolDef, runAgent, type RegisteredTool } from "../src/agents/runtime.js";
 import type { LLMProvider, Msg, Block } from "../src/llm/provider.js";
 import { insertAgentRun } from "../src/repos/runs.js";
 import { createTestDb } from "./db.js";
@@ -160,5 +160,44 @@ describe("Agent runtime", () => {
     const tools = { finish: {} };
     expect(Object.keys(tools)).not.toContain("approve");
     expect(Object.keys(tools)).not.toContain("set_review_state");
+  });
+
+  it("generates a real JSON schema for tools declared with a bare object schema", () => {
+    const tool: RegisteredTool = {
+      def: {
+        name: "propose_item",
+        description: "Propose",
+        input_schema: { type: "object" },
+      },
+      schema: z.object({
+        statement: z.string(),
+        status: z.enum(["Confirmed", "Unclear"]),
+      }),
+      handler: async () => ({}),
+    };
+    const def = providerToolDef(tool);
+    const schema = def.input_schema as {
+      type?: string;
+      properties?: Record<string, unknown>;
+      required?: string[];
+    };
+    expect(schema.type).toBe("object");
+    expect(Object.keys(schema.properties ?? {}).sort()).toEqual(["statement", "status"]);
+    expect(schema.required).toContain("statement");
+    expect(schema.required).toContain("status");
+  });
+
+  it("keeps an explicitly declared input schema untouched", () => {
+    const declared = {
+      type: "object",
+      properties: { sourceLabel: { type: "string" } },
+      required: ["sourceLabel"],
+    };
+    const tool: RegisteredTool = {
+      def: { name: "read_source", description: "Read", input_schema: declared },
+      schema: z.object({ sourceLabel: z.string(), extra: z.string().optional() }),
+      handler: async () => ({}),
+    };
+    expect(providerToolDef(tool).input_schema).toEqual(declared);
   });
 });
