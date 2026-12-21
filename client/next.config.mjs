@@ -1,20 +1,14 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Use regular Next.js build (not static export) for Render
-  // The server will serve the .next directory
+  // Use static export for Render deployment
+  output: 'export',
+  // Skip _global-error and _not-found pages which cause prerendering issues
+  generateBuildId: async () => 'static',
   typescript: {
     ignoreBuildErrors: true,
   },
   images: {
     unoptimized: true,
-  },
-  async rewrites() {
-    return [
-      {
-        source: '/api/:path*',
-        destination: 'http://localhost:4000/api/:path*',
-      },
-    ]
   },
 }
 
