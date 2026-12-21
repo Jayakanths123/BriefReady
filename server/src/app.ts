@@ -35,7 +35,16 @@ export function createApp(db: Db) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", config.NODE_ENV === "production" ? 1 : false);
-  app.use(helmet());
+  app.use(helmet({
+    contentSecurityPolicy: {
+      directives: {
+        ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+        // The Next.js static export hydrates via inline RSC payload scripts,
+        // which a strict script-src 'self' would block.
+        "script-src": ["'self'", "'unsafe-inline'"],
+      },
+    },
+  }));
   app.use(cors({
     origin: config.CORS_ORIGIN,
     methods: ["GET", "POST", "DELETE", "PATCH"],
@@ -722,11 +731,15 @@ export function createApp(db: Db) {
 
   const here = path.dirname(fileURLToPath(import.meta.url));
   const clientDist = [
+    path.resolve(process.cwd(), "client/out"),
     path.resolve(process.cwd(), "client/dist"),
+    path.resolve(process.cwd(), "../client/out"),
     path.resolve(process.cwd(), "../client/dist"),
+    path.resolve(here, "../../../client/out"),
     path.resolve(here, "../../../client/dist"),
+    path.resolve(here, "../../../../client/out"),
     path.resolve(here, "../../../../client/dist"),
-  ].find((candidate) => fs.existsSync(candidate)) ?? path.resolve(process.cwd(), "client/dist");
+  ].find((candidate) => fs.existsSync(candidate)) ?? path.resolve(process.cwd(), "client/out");
   app.use(express.static(clientDist));
   app.get("*", (req, res, next) => {
     if (req.method !== "GET" || req.path.startsWith("/api/")) return next();

@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-Open the client at `http://localhost:3000`. The API listens at `http://localhost:4000`; migrations run automatically when the server starts. With the default settings, the server uses a file-backed PGlite database in `server/data/pglite` (git-ignored, survives restarts) and the mock LLM provider. Set `PGLITE_DIR=memory://` for a throwaway in-memory database.
+Open the client at `http://localhost:3000` (Next.js dev server; it proxies `/api` to the API). The API listens at `http://localhost:4000`; migrations run automatically when the server starts. With the default settings, the server uses a file-backed PGlite database in `server/data/pglite` (git-ignored, survives restarts) and falls back to the deterministic rules engine when no provider key is configured. Set `PGLITE_DIR=memory://` for a throwaway in-memory database.
 
 If the AI provider key is missing or every provider fails, the pipeline falls back to the deterministic rules engine automatically; runs are labelled `rules mode (no AI)` in the UI.
 
@@ -24,7 +24,7 @@ npm run build
 npm run start
 ```
 
-The API then serves the built client itself on `http://localhost:4000` — no separate client server or `vite preview` needed.
+The API then serves the statically exported client (`client/out`) itself on `http://localhost:4000` — no separate client server needed. Deep-link a saved request with `/?request=<id>`.
 
 Health and readiness probes: `GET /api/health` and `GET /api/ready` (checks DB reachability, applied migrations, and provider configuration). The client waits for the API and retries with backoff while it restarts; if it stays unreachable it shows "Can't reach the API" with a Retry button.
 
@@ -69,7 +69,7 @@ See `.env.example` for timeout, retry, and agent limits.
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Start client and API in development (Vite proxies `/api` to `:4000`) |
+| `npm run dev` | Start Next.js client (`:3000`, proxies `/api`) and API (`:4000`) |
 | `npm run dev:mock` | Same, with the deterministic mock/rules providers |
 | `npm run start` | Serve the built client and API from `:4000` after `npm run build` |
 | `npm run build` | Build all workspaces |
