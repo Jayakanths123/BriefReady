@@ -731,15 +731,11 @@ export function createApp(db: Db) {
 
   const here = path.dirname(fileURLToPath(import.meta.url));
   const clientDist = [
+    path.resolve(process.cwd(), "client/.next"),
+    path.resolve(here, "../../../client/.next"),
+    path.resolve(here, "../../../../client/.next"),
     path.resolve(process.cwd(), "client/out"),
-    path.resolve(process.cwd(), "client/dist"),
-    path.resolve(process.cwd(), "../client/out"),
-    path.resolve(process.cwd(), "../client/dist"),
-    path.resolve(here, "../../../client/out"),
-    path.resolve(here, "../../../client/dist"),
-    path.resolve(here, "../../../../client/out"),
-    path.resolve(here, "../../../../client/dist"),
-  ].find((candidate) => fs.existsSync(candidate)) ?? path.resolve(process.cwd(), "client/out");
+  ].find((candidate) => fs.existsSync(candidate)) ?? path.resolve(process.cwd(), "client/.next");
   app.use(express.static(clientDist));
   app.get("*", (req, res, next) => {
     if (req.method !== "GET" || req.path.startsWith("/api/")) return next();
