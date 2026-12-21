@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: BriefReady
+    env: node
+    plan: starter
+    region: oregon
+    branch: main
+    buildCommand: npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_DRIVER
+        value: pglite
+      - key: PGLITE_DIR
+        value: /data/pglite
+      - key: PORT
+        value: 4000
