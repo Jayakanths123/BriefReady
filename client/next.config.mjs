@@ -10,16 +10,16 @@ const nextConfig = {
           return [{ source: '/api/:path*', destination: 'http://localhost:4000/api/:path*' }]
         },
       }
-    : {
-        output: 'export',
-        // Skip prerendering _global-error which requires client context
-        generateBuildId: async () => 'static',
-      }),
+    : { output: 'export' }),
   typescript: {
     ignoreBuildErrors: true,
   },
   images: {
     unoptimized: true,
+  },
+  experimental: {
+    // Disable global-error prerendering for static export
+    globalNotFound: false,
   },
 }
 
