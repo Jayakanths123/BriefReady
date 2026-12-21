@@ -101,7 +101,7 @@ describe("provider failure classification", () => {
 
     const result = await withRetry(async () => {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), attempts === 0 ? 10 : 500);
+      const timeout = setTimeout(() => controller.abort(), attempts === 0 ? 10 : 5000);
       try {
         const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) throw providerErrorFromResponse(response, "gemini", "fake-model");

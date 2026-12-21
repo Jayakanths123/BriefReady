@@ -42,6 +42,10 @@ function toSteps(messages: Msg[]): Interactions.Step[] {
     }
   }
 
+  if (steps[0]?.type !== "user_input") {
+    steps.unshift({ type: "user_input", content: [{ type: "text", text: "Begin." }] });
+  }
+
   return steps;
 }
 

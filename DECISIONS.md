@@ -18,3 +18,7 @@
 - Assumption: Retry-After values are honoured but capped at 30 s inside withRetry so a multi-hour provider backoff cannot stall a pipeline run; the run then fails over to the next provider or rules mode.
 - Assumption: the client supports `?request=<id>` to deep-link a saved request; added so the analysis screen can be verified/screenshot without UI automation.
 - Assumption: an unreadable pre-existing `server/data/pglite` directory was renamed to `pglite.unreadable-bak` (PGlite could not open it, "unreachable"); it is git-ignored local data, not source.
+- Assumption: `gemini-helium` exhausted its 20 requests/day free-tier quota during probing, so `LLM_MODEL` is set to `gemini-3.1-flash-lite` — verified live on the Interactions API with native tool calling and thought_signature round-trips.
+- Assumption: the compiled server (`dist/`) now resolves `.env` from the repo root as well as the source layout; previously `npm run start` silently ran the mock provider because `dist/server/src/../../.env` missed the real file.
+- Assumption: Gemini requires a `user_input` step before any `function_call`; the agent runtime starts with an empty message list, so `toSteps` prepends a synthetic "Begin." user input when history does not start with one.
+- Assumption: tool `input_schema` entries declared as bare `{type:"object"}` are replaced at runtime with the JSON schema generated from each tool's zod schema — Gemini otherwise calls them with empty arguments and the run degrades to TOOL_MALFORMED/rules mode.

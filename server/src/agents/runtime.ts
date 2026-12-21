@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { zodToJsonSchema } from "zod-to-json-schema";
 import type { Db } from "../db/connection.js";
 import type { Block, LLMProvider, Msg, ToolDef } from "../llm/provider.js";
 import { classifyProviderError, ProviderError, type RootCause } from "../llm/errors.js";
@@ -37,6 +38,16 @@ export type AgentRuntimeResult =
   | { state: "step_limit"; summary?: string; rootCause?: RootCause }
   | { state: "error"; summary?: string; rootCause?: RootCause };
 
+function providerToolDef(tool: RegisteredTool): ToolDef {
+  const declared = tool.def.input_schema as Record<string, unknown> | undefined;
+  if (declared && typeof declared === "object" && declared.properties) {
+    return tool.def;
+  }
+  const json = zodToJsonSchema(tool.schema, { $refStrategy: "none" }) as Record<string, unknown>;
+  delete json.$schema;
+  return { ...tool.def, input_schema: json };
+}
+
 export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRuntimeResult> {
   const messages: Msg[] = [];
   let nudged = false;
@@ -63,7 +74,7 @@ export async function runAgent(options: AgentRuntimeOptions): Promise<AgentRunti
       response = await options.provider.chat({
         system: `[[agent:${options.name}]]\n${options.system}`,
         messages,
-        tools: Object.values(options.tools).map((tool) => tool.def),
+        tools: Object.values(options.tools).map(providerToolDef),
         maxTokens: 2000,
         timeoutMs: 30000,
       });
