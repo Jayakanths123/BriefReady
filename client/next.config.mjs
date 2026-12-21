@@ -17,10 +17,6 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
-  experimental: {
-    // Disable global-error prerendering for static export
-    globalNotFound: false,
-  },
 }
 
 export default nextConfig

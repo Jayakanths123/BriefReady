@@ -1,4 +1,3 @@
-import { Analytics } from '@vercel/analytics/next'
 import { JetBrains_Mono, Space_Grotesk } from 'next/font/google'
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
@@ -46,7 +45,6 @@ export default function RootLayout({
     <html lang="en" className="bg-background">
       <body className={`${spaceGrotesk.variable} ${jetBrainsMono.variable} font-sans antialiased`}>
         {children}
-        {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>
   )
