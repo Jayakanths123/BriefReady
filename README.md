@@ -4,6 +4,9 @@ BriefReady turns client requests into evidence-backed requirements, client quest
 
 The workspace reads saved requests and analysis results from the BriefReady API. Evaluation inspects live API data and does not create synthetic requests or expected-result fixtures.
 
+##Deployed Link
+https://client-vert-six-13.vercel.app
+
 ## Run locally
 
 Requirements: Node.js and npm.
