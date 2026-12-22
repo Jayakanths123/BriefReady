@@ -223,3 +223,35 @@ body { background: var(--bg); color: var(--ink); font-family: var(--font-space-g
   .app-shell .workspace-content { padding-bottom: 125px; }
   .app-shell .mobile-tabs { min-height: 60px; padding-bottom: env(safe-area-inset-bottom); }
 }
+
+/* --- Mobile responsiveness & tap performance --- */
+html { -webkit-tap-highlight-color: transparent; }
+button, a, [role="button"], [role="tab"], mark, input, textarea, select {
+  touch-action: manipulation;
+}
+
+/* 100dvh fallback for older mobile browsers that don't support dynamic viewport units */
+@supports not (min-height: 100dvh) {
+  .has-sidebar, .has-workspace { min-height: 100vh; }
+  .main-frame { min-height: calc(100vh - 123px); }
+}
+
+/* Reduce GPU-heavy effects on small screens so taps stay responsive */
+@media (max-width: 700px) {
+  .aurora { display: none; }
+  .app-shell .glass,
+  .sheet-backdrop .glass,
+  .sticky-review,
+  .reply-sheet,
+  .command-palette {
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .app-shell .toolbar-status i.running,
+  .app-shell .live-label i,
+  .spin { animation-duration: 1.6s; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora i { animation: none; }
+}
