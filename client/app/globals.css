@@ -255,3 +255,27 @@ button, a, [role="button"], [role="tab"], mark, input, textarea, select {
 @media (prefers-reduced-motion: reduce) {
   .aurora i { animation: none; }
 }
+
+/* --- Command palette mobile fix --- */
+.palette-action {
+  touch-action: manipulation;
+  min-height: 44px; /* iOS touch target minimum */
+  padding: 12px 14px;
+  position: relative;
+  z-index: 51;
+}
+@media (max-width: 700px) {
+  .palette-backdrop {
+    padding-top: 0;
+    align-items: center;
+    justify-content: center;
+  }
+  .command-palette {
+    width: 90%;
+    max-width: 360px;
+  }
+  .palette-action {
+    min-height: 48px;
+    font-size: 13px;
+  }
+}
