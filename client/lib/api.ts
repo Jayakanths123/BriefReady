@@ -212,12 +212,13 @@ export async function getRun(runId: string) {
 
 export async function waitForRun(
   runId: string,
-  options: { intervalMs?: number; timeoutMs?: number } = {},
+  options: { intervalMs?: number; timeoutMs?: number; onTick?: (run: AgentRun) => void } = {},
 ) {
   const interval = options.intervalMs ?? 2500
   const deadline = Date.now() + (options.timeoutMs ?? 8 * 60 * 1000)
   for (;;) {
     const run = await getRun(runId)
+    options.onTick?.(run)
     if (run.state !== 'running' || Date.now() > deadline) return run
     await sleep(interval)
   }

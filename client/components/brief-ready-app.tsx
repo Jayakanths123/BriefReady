@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { Activity, ArrowDown, ArrowRight, ArrowUpRight, Ban, Check, CheckCheck, ChevronDown, CircleDashed, CircleHelp, Clock3, Command, Copy, FileText, Filter, History, Layers3, ListChecks, LoaderCircle, LockKeyhole, Menu, Moon, MoreHorizontal, PanelLeftClose, Plus, Search, Send, Settings2, ShieldCheck, Sparkles, Sun, TriangleAlert, X } from 'lucide-react'
-import { approve, createRequest, getRequest, getRun, listRequests, postReply, retryRun, waitForRun } from '@/lib/api'
+import { ApiClientError, approve, createRequest, getRequest, getRun, listRequests, postReply, retryRun, waitForRun } from '@/lib/api'
 import { sampleReply, sampleRequest, wait } from '@/lib/mockEngine'
 import { dur, ease, spring, stagger } from '@/lib/motion'
 import type { Item, Proposal, Question, Source, Status } from '@/lib/types'
@@ -121,6 +121,7 @@ export function BriefReadyApp() {
   const [proposals, setProposals] = useState<Proposal[]>([])
   const [replyOpen, setReplyOpen] = useState(false)
   const [replyAnalyzing, setReplyAnalyzing] = useState(false)
+  const [replyStatus, setReplyStatus] = useState<string>('')
   const [inspectorOpen, setInspectorOpen] = useState(true)
   const [toast, setToast] = useState('')
   const [filterOpen, setFilterOpen] = useState(false)
@@ -227,9 +228,18 @@ export function BriefReadyApp() {
   const analyzeReply = async () => {
     if (!replyText.trim()) return
     setReplyAnalyzing(true)
+    setReplyStatus('Submitting reply…')
+    const startedAt = Date.now()
     try {
       const created = await postReply(requestId, replyText)
-      const run = await waitForRun(created.runId)
+      const run = await waitForRun(created.runId, {
+        onTick: (current) => {
+          const elapsed = Math.round((Date.now() - startedAt) / 1000)
+          const latest = current.steps[current.steps.length - 1]
+          const detail = latest ? ` · ${agentLabels[latest.agent] ?? latest.agent}${latest.tool ? ` · ${latest.tool}` : ''}` : ''
+          setReplyStatus(`Analyzing reply — ${elapsed}s${detail}`)
+        },
+      })
       const snapshot = await applySnapshot(requestId)
       setReplySourceText(replyText)
       setReplyAnalyzing(false)
@@ -241,7 +251,15 @@ export function BriefReadyApp() {
         : 'Reply analysis finished with warnings — check the Activity tab.')
     } catch (error) {
       setReplyAnalyzing(false)
-      notify(error instanceof Error ? error.message : 'The reply could not be analyzed.')
+      setReplyStatus('')
+      const friendly = error instanceof ApiClientError
+        ? error.code === 'NO_APPROVED_VERSION'
+          ? 'Approve items and create a brief version before sending a client reply.'
+          : error.code === 'RUN_IN_PROGRESS'
+            ? 'An analysis is already running — wait for it to finish, then try again.'
+            : error.message
+        : error instanceof Error ? error.message : 'The reply could not be analyzed.'
+      notify(friendly)
     }
   }
   const decideProposal = async (id: number, state: Proposal['state'], edits?: { statement?: string }) => {
@@ -273,7 +291,7 @@ export function BriefReadyApp() {
     <aside className="sidebar"><button className="new-request-button" onClick={() => { setRequestReady(false); setItems([]); setQuestions([]); setProposals([]); setSources([]); setVersion(0); setPendingRun(null); setRequestId(''); setText('') }}><Plus size={16}/> New request</button><div className="side-section-label history-heading">CHAT HISTORY <MoreHorizontal size={15}/></div><div className="history-list" aria-label="Chat history">{history.length === 0 && <div className="history-empty"><History size={16} aria-hidden="true"/><span>No saved requests yet.</span></div>}{history.map((entry) => <button key={entry.id} className={`request-side-item ${entry.id === requestId ? 'active' : ''}`} aria-current={entry.id === requestId ? 'page' : undefined} onClick={() => entry.id !== requestId && void loadRequest(entry.id)}><span className="request-side-icon"><FileText size={16}/></span><span className="request-side-copy"><strong>{entry.title}</strong><small>{entry.currentVersion > 0 ? `Version ${entry.currentVersion}` : 'Draft'}</small></span><span className="version-mini">{entry.currentVersion > 0 ? `V${entry.currentVersion}` : 'Draft'}</span></button>)}</div>{requestReady && <><div className="side-section-label timeline-label">VERSIONS <span>{version}</span></div><div className="version-timeline">{version ? Array.from({ length: version }, (_, index) => <button className="timeline-entry" key={index} onClick={() => { setSelectedVersion(index + 1); setTab('Brief') }}><i className={selectedVersion === index + 1 ? 'current' : ''}/><span>Version {index + 1}</span><small>{index === 0 ? 'Just now' : 'Today'}</small></button>) : <p className="timeline-empty">Your approved briefs will appear here.</p>}</div></>}</aside>
     <div className={`main-frame ${requestReady ? '' : 'main-home'}`}><div className="main-scroll">{analyzing ? <div className="pipeline-wrap">{content}</div> : content}</div></div>
     {requestReady && <nav className="mobile-tabs" aria-label="Workspace tabs">{tabs.map((name) => <button key={name} className={tab === name ? 'active' : ''} onClick={() => setTab(name)}>{name === 'Ledger' ? <ListChecks size={18}/> : name === 'Questions' ? <CircleHelp size={18}/> : name === 'Brief' ? <FileText size={18}/> : <Activity size={18}/>}<span>{name}</span></button>)}</nav>}
-    <AnimatePresence>{replyOpen && <motion.div className="sheet-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setReplyOpen(false)}><motion.section className="reply-sheet glass" role="dialog" aria-modal="true" aria-labelledby="reply-title" initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 30, opacity: 0 }} transition={spring.gentle} onClick={(event) => event.stopPropagation()}><div className="sheet-grabber"/><div className="sheet-head"><div><div className="eyebrow">S2 · CLIENT REPLY</div><h2 id="reply-title">Add client reply</h2><p>We’ll compare their words with the current brief.</p></div><IconButton title="Close" onClick={() => setReplyOpen(false)}><X size={17}/></IconButton></div><textarea value={replyText} maxLength={6000} onChange={(event) => setReplyText(event.target.value)} aria-label="Client reply"/><div className="reply-sheet-actions"><button className="sample-button" onClick={() => setReplyText(sampleReply)}><Sparkles size={14}/> Use sample reply</button><button className="analyze-button" disabled={replyAnalyzing || !replyText.trim()} onClick={analyzeReply}>{replyAnalyzing ? <><LoaderCircle size={16} className="spin"/> Analyzing reply</> : <><Sparkles size={16}/> Analyze reply <ArrowRight size={15}/></>}</button></div>{replyAnalyzing && <div className="reply-progress"><span>Reply agent</span><motion.i animate={{ width: ['12%', '72%', '100%'] }} transition={{ duration: 2.5 }}/><span>Clarification refresh</span></div>}</motion.section></motion.div>}</AnimatePresence>
+    <AnimatePresence>{replyOpen && <motion.div className="sheet-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setReplyOpen(false)}><motion.section className="reply-sheet glass" role="dialog" aria-modal="true" aria-labelledby="reply-title" initial={{ y: 40, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 30, opacity: 0 }} transition={spring.gentle} onClick={(event) => event.stopPropagation()}><div className="sheet-grabber"/><div className="sheet-head"><div><div className="eyebrow">S2 · CLIENT REPLY</div><h2 id="reply-title">Add client reply</h2><p>We’ll compare their words with the current brief.</p></div><IconButton title="Close" onClick={() => setReplyOpen(false)}><X size={17}/></IconButton></div><textarea value={replyText} maxLength={6000} onChange={(event) => setReplyText(event.target.value)} aria-label="Client reply"/><div className="reply-sheet-actions"><button className="sample-button" onClick={() => setReplyText(sampleReply)}><Sparkles size={14}/> Use sample reply</button><button className="analyze-button" disabled={replyAnalyzing || !replyText.trim()} onClick={analyzeReply}>{replyAnalyzing ? <><LoaderCircle size={16} className="spin"/> Analyzing reply</> : <><Sparkles size={16}/> Analyze reply <ArrowRight size={15}/></>}</button></div>{replyAnalyzing && <div className="reply-progress"><span>{replyStatus || 'Analyzing reply…'}</span><motion.i animate={{ width: ['12%', '72%', '100%'] }} transition={{ duration: 2.5 }}/><span className="reply-progress-note">This can take a few minutes — you can close this and check the Activity tab.</span></div>}</motion.section></motion.div>}</AnimatePresence>
     <AnimatePresence>{paletteOpen && <motion.div className="sheet-backdrop palette-backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setPaletteOpen(false)}><motion.div className="command-palette glass" role="dialog" aria-modal="true" aria-label="Command palette" initial={{ opacity: 0, scale: .96, y: -8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .98 }} transition={spring.snappy} onClick={(event) => event.stopPropagation()}><div className="palette-search"><Search size={17}/><input autoFocus placeholder="Search or jump to…" aria-label="Search commands"/><kbd>ESC</kbd></div><div className="palette-label">SUGGESTED ACTIONS</div>{[{ icon: Plus, label: 'New request', action: () => { setRequestReady(false); setPaletteOpen(false) } }, { icon: ListChecks, label: 'Go to Ledger', action: () => { setTab('Ledger'); setPaletteOpen(false) } }, { icon: CircleHelp, label: 'Questions', action: () => { setTab('Questions'); setPaletteOpen(false) } }, { icon: FileText, label: 'Brief', action: () => { setTab('Brief'); setPaletteOpen(false) } }, { icon: Activity, label: 'Activity', action: () => { setTab('Activity'); setPaletteOpen(false) } }, { icon: dark ? Sun : Moon, label: 'Toggle theme', action: () => { setDark(!dark); setPaletteOpen(false) } }, { icon: Sparkles, label: 'Load sample request', action: () => { setPaletteOpen(false); void loadSample() } }].map(({ icon: Icon, label, action }) => <button className="palette-action" key={label} onClick={action}><Icon size={16}/>{label}<ArrowRight size={13}/></button>)}<div className="palette-footer"><span><kbd>↑</kbd><kbd>↓</kbd> to navigate</span><span><kbd>↵</kbd> to select</span></div></motion.div></motion.div>}</AnimatePresence>
     <AnimatePresence>{toast && <motion.div className="toast glass" role="status" aria-live="polite" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 12 }} transition={spring.smooth}><Check size={15}/>{toast}</motion.div>}</AnimatePresence>
     </main>
